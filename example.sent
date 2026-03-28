@@ -1,0 +1,6 @@
+{
+  "sentence1": "Between(a, b, c) \u2228 Between(b, a, c) \n",
+  "sentence2": "FrontOf(a, b) \u2228 FrontOf(c, b) \n",
+  "sentence3": "\u00acSameRow(b, c) \u2228 LeftOf(b, a) \n",
+  "sentence4": "RightOf(b, a) \u2228 Tet(a) \n"
+}

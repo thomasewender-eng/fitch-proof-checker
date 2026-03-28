@@ -1,0 +1,1802 @@
+import sys
+from PyQt5.QtWidgets import QApplication, QMainWindow, QWidget, QPushButton, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QLineEdit, QFileDialog, QMessageBox
+from PyQt5.QtGui import QPainter, QColor, QBrush, QFont, QPen
+from PyQt5.QtCore import Qt, QRect, QPoint
+import PyQt5.QtCore as QtCore
+import config
+from predicate_parser import PredicateParser
+from predicate_registry import predicate_registry
+from proof_structure import Proof, ProofLine, Subproof
+from proof_validation_service import ProofValidationService
+from ui_components import FocusTrackingLineEdit
+from ui_styles import (
+    TRANSPARENT_STYLE,
+    line_label_style,
+    result_visual,
+    statement_placeholder,
+)
+from validation_states import ERROR_STATE, INVALID_STATE, PENDING_STATE
+import math
+import json
+
+"""
+Fitch Rule Inference Checker
+============================
+
+Author: Thomas Ewender
+Date: 2026-03-28
+Version: 0.1
+
+Description:
+    A PyQt5-based application for checking Fitch-style natural deduction proofs
+    in first-order logic.
+    
+    Features:
+    - Fitch-style proof input with numbered lines
+    - Rule validation and checking
+    - Support for logical operators and quantifiers
+    - Real-time proof validation
+
+License: MIT
+"""
+
+
+
+class FitchProofChecker(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.edit_fields = []  # List to store all edit fields (inferred sentences)
+        self.premise_fields = []  # List to store all premise fields
+        self.justification_fields = []  # List to store all justification fields
+        self.result_labels = []  # List to store all result labels
+        self.max_fields = 20  # Increased for proof lines
+        self.last_focused_field = None  # Track the last focused field
+        self.last_focused_justification = None  # Track the last focused justification field
+        self.subproof_levels = []  # Track subproof structure: list of line indices that start subproofs
+        self.current_subproof_level = 0  # Current indentation level (0 = main proof)
+        self.initUI()
+
+    def initUI(self):
+        self.setMinimumSize(400, 300)
+        self.setStyleSheet(config.STYLES["main_window"])
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        # Initialize the proof structure
+        self.proof = Proof()
+        self.validation_service = ProofValidationService()
+        
+        # UI element lists (for backward compatibility during refactoring)
+        self.edit_fields = []  # List to store all edit fields
+        self.premise_fields = []  # List to store all premise fields
+        self.justification_fields = []  # List to store all justification fields
+        self.result_labels = []  # List to store all result labels
+        self.premise_result_labels = []  # List to store premise result labels
+        self.line_ui_map = {}  # Maps ProofLine objects to their UI widgets/layout
+        self.max_fields = config.MAX_FIELDS  # Increased for proof lines
+        self.last_focused_field = None  # Track the last focused field
+        self.last_focused_justification = None  # Track the last focused justification field
+        
+        # Legacy subproof tracking (will be removed after refactoring)
+        self.subproof_levels = []  # Track subproof structure: list of line indices that start subproofs
+        self.current_subproof_level = 0  # Current indentation level (0 = main proof)
+        
+        self.initUI()
+
+    def initUI(self):
+        self.setWindowTitle(config.APP_NAME)
+        self.setGeometry(
+            config.WINDOW_X,
+            config.WINDOW_Y,
+            config.WINDOW_WIDTH,
+            config.WINDOW_HEIGHT,
+        )
+
+        # Set Inter font for the entire application
+        app = QApplication.instance()
+        if app:
+            font = app.font()
+            font.setFamily(config.DEFAULT_FONT_FAMILY)
+            font.setPointSize(config.DEFAULT_FONT_SIZE)
+            QApplication.setFont(font)
+
+        central_widget = QWidget()
+        self.setCentralWidget(central_widget)
+
+        main_layout = QHBoxLayout()
+        main_layout.setSpacing(15)
+        central_widget.setLayout(main_layout)
+
+        # Left Panel: Proof Input (2/3 of width)
+        proof_panel = QWidget()
+        proof_panel.setStyleSheet(config.STYLES["panel"])
+        proof_layout = QVBoxLayout()
+        proof_layout.setSpacing(6)
+        proof_panel.setLayout(proof_layout)
+
+        # Proof Input Header
+        proof_header = QLabel("Fitch Proof Input")
+        proof_header.setStyleSheet(config.STYLES["logic_header"])
+        proof_layout.addWidget(proof_header)
+
+        # New Proof button (replaces instructions)
+        new_proof_button = QPushButton("New Proof")
+        new_proof_button.setStyleSheet(config.STYLES["new_proof_button"])
+        new_proof_button.clicked.connect(self.new_proof)
+        proof_layout.addWidget(new_proof_button)
+
+        # Proof input section
+        proof_input_widget = QWidget()
+        proof_input_widget.setStyleSheet(config.STYLES["input_widget"])
+        proof_input_layout = QVBoxLayout()
+        proof_input_layout.setSpacing(2)
+        proof_input_widget.setLayout(proof_input_layout)
+
+        # Premises section
+        premises_label = QLabel("Premises:")
+        premises_label.setStyleSheet(config.STYLES["section_label_sm"])
+        proof_input_layout.addWidget(premises_label)
+
+        # Container for premise fields
+        self.premises_container = QVBoxLayout()
+        proof_input_layout.addLayout(self.premises_container)
+
+        # Add button for premises
+        add_premise_button = QPushButton("+")
+        add_premise_button.setFixedSize(*config.BUTTON_SIZE_LARGE)
+        add_premise_button.setToolTip("Add premise")
+        add_premise_button.setStyleSheet(config.STYLES["round_success_button"])
+        add_premise_button.clicked.connect(self.add_premise_field)
+        proof_input_layout.addWidget(add_premise_button)
+
+        # Inferred sentences section
+        inferred_label = QLabel("Inferred Sentences:")
+        inferred_label.setStyleSheet(config.STYLES["section_label_sm"])
+        proof_input_layout.addWidget(inferred_label)
+
+        # Container for edit fields (inferred sentences)
+        self.edit_fields_container = QVBoxLayout()
+        proof_input_layout.addLayout(self.edit_fields_container)
+
+        # Create check proof button first (but don't add to layout yet)
+        check_proof_button = QPushButton("Check Proof")
+        check_proof_button.setStyleSheet(config.STYLES["check_button_neutral"])
+        check_proof_button.setFocusPolicy(Qt.StrongFocus)
+        check_proof_button.clicked.connect(self.check_proof)
+        self.check_proof_button = check_proof_button
+
+        # Add initial proof lines using the new proof structure
+        self.add_edit_field_new()
+
+        # Add initial premise field
+        self.add_premise_field()
+
+        # Add buttons for new line and new subproof
+        self.buttons_layout = QHBoxLayout()
+        self.buttons_layout.setSpacing(8)
+        
+        # Add button to add more fields
+        self.add_field_button = QPushButton("+")
+        self.add_field_button.setFixedSize(*config.BUTTON_SIZE_LARGE)
+        self.add_field_button.setToolTip("New line")
+        self.add_field_button.setStyleSheet(config.STYLES["add_button"])
+        self.add_field_button.clicked.connect(self.add_edit_field_at_focus)
+        self.buttons_layout.addWidget(self.add_field_button)
+        
+        # Add button for new subproof
+        self.add_subproof_button = QPushButton("⊢")
+        self.add_subproof_button.setFixedSize(*config.BUTTON_SIZE_LARGE)
+        self.add_subproof_button.setToolTip("New subproof")
+        self.add_subproof_button.setStyleSheet(config.STYLES["subproof_button"])
+        self.add_subproof_button.clicked.connect(self.add_subproof_at_focus)
+        self.buttons_layout.addWidget(self.add_subproof_button)
+        
+        # Add button for adding line in current subproof
+        self.add_subproof_line_button = QPushButton("+")
+        self.add_subproof_line_button.setFixedSize(*config.BUTTON_SIZE_LARGE)
+        self.add_subproof_line_button.setToolTip("Add line in subproof")
+        self.add_subproof_line_button.setStyleSheet(config.STYLES["add_button"])
+        self.add_subproof_line_button.clicked.connect(self.add_subproof_line_at_focus)
+        self.add_subproof_line_button.setVisible(False)  # Initially hidden
+        self.buttons_layout.addWidget(self.add_subproof_line_button)
+        
+        # Add button for finishing subproof and adding line
+        self.finish_subproof_line_button = QPushButton("⊣+")
+        self.finish_subproof_line_button.setFixedSize(*config.BUTTON_SIZE_LARGE)
+        self.finish_subproof_line_button.setToolTip("Finish subproof, add line")
+        self.finish_subproof_line_button.setStyleSheet(config.STYLES["warning_round_button"])
+        self.finish_subproof_line_button.clicked.connect(self.finish_subproof_add_line)
+        self.finish_subproof_line_button.setVisible(False)  # Initially hidden
+        self.buttons_layout.addWidget(self.finish_subproof_line_button)
+        
+        # Add button for creating nested subproof within current subproof
+        self.add_nested_subproof_button = QPushButton("⊢")
+        self.add_nested_subproof_button.setFixedSize(*config.BUTTON_SIZE_LARGE)
+        self.add_nested_subproof_button.setToolTip("New nested subproof")
+        self.add_nested_subproof_button.setStyleSheet(config.STYLES["subproof_button"])
+        self.add_nested_subproof_button.clicked.connect(self.add_nested_subproof)
+        self.add_nested_subproof_button.setVisible(False)  # Initially hidden
+        self.buttons_layout.addWidget(self.add_nested_subproof_button)
+        
+        # Add button for finishing subproof and starting another
+        self.finish_subproof_new_button = QPushButton("⊣⊢")
+        self.finish_subproof_new_button.setFixedSize(*config.BUTTON_SIZE_LARGE)
+        self.finish_subproof_new_button.setToolTip("Finish subproof, start another")
+        self.finish_subproof_new_button.setStyleSheet(config.STYLES["danger_round_button"])
+        self.finish_subproof_new_button.clicked.connect(self.finish_subproof_start_new)
+        self.finish_subproof_new_button.setVisible(False)  # Initially hidden
+        self.buttons_layout.addWidget(self.finish_subproof_new_button)
+        
+        proof_input_layout.addLayout(self.buttons_layout)
+        proof_input_layout.addSpacing(config.GOAL_SECTION_TOP_SPACING)
+
+        # Create goal field container (single row: G. | bar | statement | rule | indicator | spacer)
+        goal_widget = QWidget()
+        goal_widget.setStyleSheet(config.STYLES["goal_widget"])
+        goal_layout = QHBoxLayout()
+        goal_layout.setSpacing(6)
+        goal_layout.setContentsMargins(0, 0, 0, 0)
+        goal_widget.setLayout(goal_layout)
+
+        goal_label = QLabel("G.")
+        goal_label.setFixedSize(*config.LINE_LABEL_SIZE)
+        goal_label.setAlignment(Qt.Alignment(0x0004))
+        goal_label.setStyleSheet(config.STYLES["line_label"])
+        goal_layout.addWidget(goal_label)
+        goal_layout.addWidget(self._create_fitch_vertical_bar())
+
+        self.goal_field = QLineEdit()
+        self.goal_field.setPlaceholderText("Enter the goal statement to prove")
+        self.goal_field.setStyleSheet(config.STYLES["goal_field"])
+        self.goal_field.setMinimumHeight(config.PROOF_ROW_HEIGHT)
+        self.goal_field.textChanged.connect(lambda: self.convert_logical_symbols_generic(self.goal_field))
+        goal_layout.addWidget(self.goal_field, 1)
+
+        self.goal_justification_field = FocusTrackingLineEdit(focus_callback=self.on_justification_focus)
+        self.goal_justification_field.setFixedWidth(config.JUSTIFICATION_FIELD_WIDTH)
+        self.goal_justification_field.setPlaceholderText("Rule")
+        self.goal_justification_field.setStyleSheet(config.STYLES["justification_field"])
+        self.goal_justification_field.setMinimumHeight(config.PROOF_ROW_HEIGHT)
+        self.goal_justification_field.textChanged.connect(lambda: self.convert_logical_symbols_generic(self.goal_justification_field))
+        goal_layout.addWidget(self.goal_justification_field)
+
+        goal_symbol, goal_style = result_visual(PENDING_STATE)
+        self.goal_result_label = QLabel(goal_symbol)
+        self.goal_result_label.setFixedSize(*config.RESULT_LABEL_SIZE)
+        self.goal_result_label.setAlignment(Qt.Alignment(0x0004))
+        self.goal_result_label.setStyleSheet(goal_style)
+        goal_layout.addWidget(self.goal_result_label)
+
+        goal_clear_spacer = QWidget()
+        goal_clear_spacer.setFixedSize(*config.BUTTON_SIZE_MEDIUM)
+        goal_layout.addWidget(goal_clear_spacer)
+
+        # Add goal widget to layout
+        proof_input_layout.addWidget(goal_widget)
+
+        # Add check proof button to layout
+        proof_input_layout.addWidget(check_proof_button)
+
+        proof_layout.addWidget(proof_input_widget)
+
+        # File operations section
+        file_widget = QWidget()
+        file_widget.setStyleSheet(config.STYLES["input_widget"])
+        file_layout = QVBoxLayout()
+        file_layout.setSpacing(2)
+        file_widget.setLayout(file_layout)
+
+        file_header = QLabel("File Operations")
+        file_header.setStyleSheet(config.STYLES["logic_header"])
+        file_layout.addWidget(file_header)
+
+        # Proof save/load buttons
+        proof_buttons_layout = QHBoxLayout()
+        proof_buttons_layout.setSpacing(4)
+        proof_save_button = QPushButton("Save Proof")
+        proof_save_button.setStyleSheet(config.STYLES["file_button_save"])
+        proof_save_button.clicked.connect(self.save_proof)
+        proof_buttons_layout.addWidget(proof_save_button)
+
+        proof_load_button = QPushButton("Load Proof")
+        proof_load_button.setStyleSheet(config.STYLES["file_button_load"])
+        proof_load_button.clicked.connect(self.load_proof)
+        proof_buttons_layout.addWidget(proof_load_button)
+
+        file_layout.addLayout(proof_buttons_layout)
+
+        # Clear button
+        clear_button = QPushButton("🗑️ Clear Proof")
+        clear_button.setStyleSheet(config.STYLES["file_button_clear"])
+        clear_button.clicked.connect(self.clear_proof)
+        file_layout.addWidget(clear_button)
+
+        proof_layout.addWidget(file_widget)
+
+        # Add proof panel to main layout (2/3 of width)
+        main_layout.addWidget(proof_panel, 2)
+
+        # Right Panel: Logic Palette (1/3 of width)
+        logic_panel = QWidget()
+        logic_panel.setStyleSheet(config.STYLES["panel"])
+        self.right_layout = QVBoxLayout()
+        logic_panel.setLayout(self.right_layout)
+
+        # Logic Palette Header
+        logic_header = QLabel("Logic Palette")
+        logic_header.setStyleSheet(config.STYLES["logic_header"])
+        self.right_layout.addWidget(logic_header)
+
+        # Fitch rules section
+        rules_widget = QWidget()
+        rules_widget.setStyleSheet(config.STYLES["input_widget"])
+        rules_layout = QVBoxLayout()
+        rules_widget.setLayout(rules_layout)
+
+        rules_label = QLabel("Fitch Rules:")
+        rules_label.setStyleSheet(config.STYLES["section_label_md"])
+        rules_layout.addWidget(rules_label)
+
+        # Create rule buttons in a grid layout
+        rules_grid = QGridLayout()
+        rules_layout.addLayout(rules_grid)
+
+        # Common Fitch rules
+        fitch_rules = [
+            "∧I", "∧E", "∨I", "∨E", "→I", "→E", 
+            "¬I", "¬E", "⊥I", "⊥E", "∀I", "∀E", 
+            "∃I", "∃E", "=I", "=E", "R (Reit)"
+        ]
+
+        # Create buttons in a 3-column grid
+        for i, rule in enumerate(fitch_rules):
+            row = i // 3
+            col = i % 3
+            button = QPushButton(rule)
+            button.setStyleSheet(config.STYLES["rule_button"])
+            button.clicked.connect(lambda checked, r=rule: self.insert_rule(r))
+            rules_grid.addWidget(button, row, col)
+
+        self.right_layout.addWidget(rules_widget)
+
+        # Logical operators section
+        operators_widget = QWidget()
+        operators_widget.setStyleSheet(config.STYLES["input_widget"])
+        operators_layout = QVBoxLayout()
+        operators_widget.setLayout(operators_layout)
+
+        logical_operators_label = QLabel("Logical Operators:")
+        logical_operators_label.setStyleSheet(config.STYLES["section_label_md"])
+        operators_layout.addWidget(logical_operators_label)
+
+        logical_grid = QGridLayout()
+        operators_layout.addLayout(logical_grid)
+
+        logical_operators = ['∧', '∨', '¬', '→', '↔', '∀', '∃', '⊥', '=']
+        operator_map = {'∧': '&', '∨': '|', '¬': '!', '→': '->', '↔': '<->', '∀': '@', '∃': '€', '⊥': '⊥', '=': '='}
+        for i, operator in enumerate(logical_operators):
+            row = i // 3
+            col = i % 3
+            button = QPushButton(operator)
+            button.setStyleSheet(config.STYLES["logic_button"])
+            button.clicked.connect(lambda checked, op=operator_map[operator]: self.insert_operator(op))
+            logical_grid.addWidget(button, row, col)
+
+        self.right_layout.addWidget(operators_widget)
+
+        # Predicates section
+        predicates_widget = QWidget()
+        predicates_widget.setStyleSheet(config.STYLES["input_widget"])
+        predicates_layout = QVBoxLayout()
+        predicates_widget.setLayout(predicates_layout)
+
+        predicate_buttons_label = QLabel("Predicates:")
+        predicate_buttons_label.setStyleSheet(config.STYLES["section_label_md"])
+        predicates_layout.addWidget(predicate_buttons_label)
+
+        # Create predicate buttons in a grid layout
+        predicate_grid = QGridLayout()
+        predicates_layout.addLayout(predicate_grid)
+
+        # Get predicates from the centralized registry
+        predicates = predicate_registry.get_predicates()
+
+        # Create buttons in a 2-column grid
+        for i, (predicate, arity) in enumerate(predicates.items()):
+            row = i // 2
+            col = i % 2
+            button = QPushButton(predicate)
+            button.setStyleSheet(config.STYLES["predicate_button"])
+            button.clicked.connect(lambda checked, p=predicate: self.insert_predicate(p))
+            predicate_grid.addWidget(button, row, col)
+
+        self.right_layout.addWidget(predicates_widget)
+
+        # Add logic panel to main layout (1/3 of width)
+        main_layout.addWidget(logic_panel, 1)
+
+        # Set initial tab order
+        self.update_tab_order()
+
+        # Initialize parser used by the input helpers
+        self.parser = PredicateParser()
+
+        # Set initial focus to the first input field
+        if self.edit_fields:
+            self.edit_fields[0].setFocus()
+
+    def add_subproof(self, insert_after_index=None):
+        """Add a new subproof with indentation"""
+        if len(self.edit_fields) < self.max_fields:
+            # Determine where to insert the new field
+            if insert_after_index is None:
+                # Insert at the end
+                insert_position = len(self.edit_fields)
+            else:
+                # Insert after the specified index
+                insert_position = insert_after_index + 1
+            
+            # Create horizontal layout for this field
+            row_layout = QHBoxLayout()
+            row_layout.setSpacing(6)
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            
+            # Create line number label - start after premises
+            # Calculate the correct line number based on where this will be inserted
+            line_number = len(self.premise_fields) + insert_position + 1
+            line_label = QLabel(f"{line_number}.")
+            line_label.setFixedSize(*config.LINE_LABEL_SIZE)
+            line_label.setAlignment(Qt.Alignment(0x0004))
+            line_label.setStyleSheet(config.STYLES["subproof_line_label"])
+            row_layout.addWidget(line_label)
+            row_layout.addWidget(self._create_fitch_vertical_bar())
+            
+            # Add indentation spacer for subproof
+            spacer = QWidget()
+            spacer.setFixedWidth(config.INDENTATION_WIDTH * (self.current_subproof_level + 1))
+            spacer.setStyleSheet(TRANSPARENT_STYLE)
+            row_layout.addWidget(spacer)
+            
+            # Create edit field using FocusTrackingLineEdit
+            field = FocusTrackingLineEdit(focus_callback=self.on_field_focus)
+            field.setFocusPolicy(Qt.StrongFocus)
+            field.setPlaceholderText(f"Line {line_number}: Enter subproof statement")
+            field.setMinimumHeight(config.PROOF_ROW_HEIGHT)
+            field.setStyleSheet(config.STYLES["proof_statement_field"])
+            field.textChanged.connect(lambda: self.convert_logical_symbols_generic(field))
+            row_layout.addWidget(field, 1)
+            
+            # Create justification field
+            justification_field = FocusTrackingLineEdit(focus_callback=self.on_justification_focus)
+            justification_field.setFixedWidth(config.JUSTIFICATION_FIELD_WIDTH)
+            justification_field.setPlaceholderText("Rule")
+            justification_field.setStyleSheet(config.STYLES["justification_field"])
+            justification_field.setMinimumHeight(config.PROOF_ROW_HEIGHT)
+            justification_field.textChanged.connect(lambda: self.convert_logical_symbols_generic(justification_field))
+            row_layout.addWidget(justification_field)
+            
+            # Create result label (status indicator) before remove button to align with goal row
+            result_symbol, result_style = result_visual(PENDING_STATE)
+            result_label = QLabel(result_symbol)
+            result_label.setFixedSize(*config.RESULT_LABEL_SIZE)
+            result_label.setAlignment(Qt.Alignment(0x0004))
+            result_label.setStyleSheet(result_style)
+            row_layout.addWidget(result_label)
+            
+            # Create clear button for this field
+            clear_button = QPushButton("X")
+            clear_button.setFixedSize(*config.BUTTON_SIZE_MEDIUM)
+            clear_button.setStyleSheet(config.STYLES["clear_button"])
+            clear_button.setToolTip("Remove inferred sentence")
+            row_layout.addWidget(clear_button)
+            
+            # Insert the new field at the specified position
+            self.edit_fields.insert(insert_position, field)
+            self.justification_fields.insert(insert_position, justification_field)
+            self.result_labels.insert(insert_position, result_label)
+            
+            # Insert the layout at the correct position in the container
+            self.edit_fields_container.insertLayout(insert_position, row_layout)
+            
+            # Now set the clear button callback to remove the entire line
+            clear_button.clicked.connect(lambda: self.remove_edit_line(field, justification_field, result_label, row_layout))
+            
+            # Track this as a subproof line
+            self.subproof_levels.append(insert_position)  # Store the index of this line
+            self.current_subproof_level += 1
+            
+            # Update line numbers for fields after the insertion
+            self.update_line_numbers_after_insertion(insert_position)
+            
+            # Update button visibility
+            self.update_subproof_buttons()
+            
+            # Update tab order
+            self.update_tab_order()
+            
+            # Enable/disable add button based on field count
+            self.update_add_button_state()
+
+    def add_edit_field(self, insert_after_index=None):
+        """Add a new edit field and result label to the layout"""
+        if len(self.edit_fields) < self.max_fields:
+            # Determine where to insert the new field
+            if insert_after_index is None:
+                # Insert at the end
+                insert_position = len(self.edit_fields)
+            else:
+                # Insert after the specified index
+                insert_position = insert_after_index + 1
+            
+            # Create horizontal layout for this field
+            row_layout = QHBoxLayout()
+            row_layout.setSpacing(6)
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            
+            # Create line number label - start after premises
+            # Calculate the correct line number based on where this will be inserted
+            line_number = len(self.premise_fields) + insert_position + 1
+            line_label = QLabel(f"{line_number}.")
+            line_label.setFixedSize(*config.LINE_LABEL_SIZE)
+            line_label.setAlignment(Qt.Alignment(0x0004))
+            line_label.setStyleSheet(config.STYLES["line_label"])
+            row_layout.addWidget(line_label)
+            row_layout.addWidget(self._create_fitch_vertical_bar())
+            
+            # Add indentation if we're in a subproof
+            if self.current_subproof_level > 0:
+                spacer = QWidget()
+                spacer.setFixedWidth(config.INDENTATION_WIDTH * self.current_subproof_level)
+                spacer.setStyleSheet(TRANSPARENT_STYLE)
+                row_layout.addWidget(spacer)
+            
+            # Create edit field using FocusTrackingLineEdit
+            field = FocusTrackingLineEdit(focus_callback=self.on_field_focus)
+            field.setFocusPolicy(Qt.StrongFocus)
+            field.setPlaceholderText(f"Line {line_number}: Enter statement")
+            field.setMinimumHeight(config.PROOF_ROW_HEIGHT)
+            field.setStyleSheet(config.STYLES["proof_statement_field"])
+            field.textChanged.connect(lambda: self.convert_logical_symbols_generic(field))
+            row_layout.addWidget(field, 1)
+            self.edit_fields.append(field)
+            
+            # Create justification field
+            justification_field = FocusTrackingLineEdit(focus_callback=self.on_justification_focus)
+            justification_field.setFixedWidth(config.JUSTIFICATION_FIELD_WIDTH)
+            justification_field.setPlaceholderText("Rule")
+            justification_field.setStyleSheet(config.STYLES["justification_field"])
+            justification_field.setMinimumHeight(config.PROOF_ROW_HEIGHT)
+            justification_field.textChanged.connect(lambda: self.convert_logical_symbols_generic(justification_field))
+            row_layout.addWidget(justification_field)
+            self.justification_fields.append(justification_field)
+            
+            # Create result label (status indicator) before remove button to align with goal row
+            result_symbol, result_style = result_visual(PENDING_STATE)
+            result_label = QLabel(result_symbol)
+            result_label.setFixedSize(*config.RESULT_LABEL_SIZE)
+            result_label.setAlignment(Qt.Alignment(0x0004))
+            result_label.setStyleSheet(result_style)
+            row_layout.addWidget(result_label)
+            
+            # Create clear button for this field
+            clear_button = QPushButton("X")
+            clear_button.setFixedSize(*config.BUTTON_SIZE_MEDIUM)
+            clear_button.setStyleSheet(config.STYLES["clear_button"])
+            clear_button.setToolTip("Remove inferred sentence")
+            row_layout.addWidget(clear_button)
+            
+            # Insert the new field at the specified position
+            self.edit_fields.insert(insert_position, field)
+            self.justification_fields.insert(insert_position, justification_field)
+            self.result_labels.insert(insert_position, result_label)
+            
+            # Insert the layout at the correct position in the container
+            self.edit_fields_container.insertLayout(insert_position, row_layout)
+            
+            # Now set the clear button callback to remove the entire line
+            clear_button.clicked.connect(lambda: self.remove_edit_line(field, justification_field, result_label, row_layout))
+            
+            # Update line numbers for fields after the insertion
+            self.update_line_numbers_after_insertion(insert_position)
+            
+            # Update tab order
+            self.update_tab_order()
+            
+            # Enable/disable add button based on field count
+            self.update_add_button_state()
+            
+            # Update subproof button visibility (only if buttons exist)
+            if hasattr(self, 'add_field_button'):
+                self.update_subproof_buttons()
+
+    def add_edit_field_at_focus(self):
+        """Add a new edit field after the currently focused field"""
+        focused_index = self.get_focused_field_index()
+        if focused_index is not None:
+            # Add after the focused field
+            self.add_edit_field_new(insert_after_line=focused_index + 1)
+        else:
+            # No field focused, add at the end
+            self.add_edit_field_new()
+
+    def add_edit_field_new(self, insert_after_line=None):
+        """Add a new inferred line using the proof structure"""
+        if len(self.proof.lines) < self.max_fields:
+            # Create the proof line
+            line = self.proof.add_line("", "", insert_after_line)
+            
+            # Create UI for the line
+            self.create_ui_for_proof_line(line)
+            
+            # Update line numbers in UI
+            self.proof.renumber_lines()
+            self.update_all_ui_line_numbers()
+            
+            # Update button visibility
+            if hasattr(self, 'add_field_button'):
+                self.update_subproof_buttons()
+            
+            # Update tab order
+            self.update_tab_order()
+            
+            return line
+
+    def add_subproof_at_focus(self):
+        """Add a new subproof after the currently focused field"""
+        focused_index = self.get_focused_field_index()
+        if focused_index is not None:
+            # Add after the focused field
+            self.add_subproof_new(insert_after_line=focused_index + 1)
+        else:
+            # No field focused, add at the end
+            self.add_subproof_new()
+
+    def add_subproof_new(self, insert_after_line=None):
+        """Add a new subproof using the proof structure"""
+        if len(self.proof.lines) < self.max_fields:
+            # Create the subproof
+            line, subproof = self.proof.start_subproof("", "", insert_after_line)
+            
+            # Create UI for the subproof start line
+            self.create_ui_for_proof_line(line)
+            
+            # Update line numbers in UI
+            self.proof.renumber_lines()
+            self.update_all_ui_line_numbers()
+            
+            # Update button visibility
+            if hasattr(self, 'add_field_button'):
+                self.update_subproof_buttons()
+            
+            # Update tab order
+            self.update_tab_order()
+            
+            return line, subproof
+
+    def add_subproof_line_at_focus(self):
+        """Add a new line in subproof after the currently focused field"""
+        focused_index = self.get_focused_field_index()
+        if focused_index is not None:
+            # Add after the focused field
+            self.add_subproof_line_new(insert_after_line=focused_index + 1)
+        else:
+            # No field focused, add at the end
+            self.add_subproof_line_new()
+
+    def add_subproof_line_new(self, insert_after_line=None):
+        """Add a new line within the current subproof using the proof structure"""
+        if len(self.proof.lines) < self.max_fields and self.proof.current_subproof:
+            # Create the proof line (it will automatically be added to current subproof)
+            line = self.proof.add_line("", "", insert_after_line)
+            
+            # Create UI for the line
+            self.create_ui_for_proof_line(line)
+            
+            # Update line numbers in UI
+            self.proof.renumber_lines()
+            self.update_all_ui_line_numbers()
+            
+            # Update button visibility
+            if hasattr(self, 'add_field_button'):
+                self.update_subproof_buttons()
+            
+            # Update tab order
+            self.update_tab_order()
+            
+            return line
+
+    def update_line_numbers_after_insertion(self, insert_position):
+        """Update line numbers for fields after an insertion"""
+        # Check if edit_fields_container exists and is valid
+        if not hasattr(self, 'edit_fields_container'):
+            return
+        container = self.edit_fields_container
+        if container is None:
+            return
+            
+        # Get all layouts in the edit fields container
+        container_count = container.count()
+        for i in range(container_count):
+            item = container.itemAt(i)
+            if item is None:
+                continue
+            layout = item.layout()
+            if layout is None:
+                continue
+                
+            # Find the line label - it could be at index 0 (no indentation) or index 1 (with indentation)
+            line_label = None
+            if layout.count() > 0:
+                # Check if first widget is a spacer (indentation)
+                first_widget = layout.itemAt(0).widget()
+                if first_widget and hasattr(first_widget, 'styleSheet') and 'background-color: transparent' in first_widget.styleSheet():
+                    # First widget is a spacer, so line label is at index 1
+                    if layout.count() > 1:
+                        line_label_item = layout.itemAt(1)
+                        if line_label_item and line_label_item.widget():
+                            line_label = line_label_item.widget()
+                else:
+                    # First widget is the line label (no indentation)
+                    line_label_item = layout.itemAt(0)
+                    if line_label_item and line_label_item.widget():
+                        line_label = line_label_item.widget()
+            
+            if line_label and isinstance(line_label, QLabel):
+                # Calculate new line number
+                new_line_number = len(self.premise_fields) + i + 1
+                line_label.setText(f"{new_line_number}.")
+                
+                # Find the corresponding edit field and update its placeholder
+                if i < len(self.edit_fields):
+                    edit_field = self.edit_fields[i]
+                    edit_field.setPlaceholderText(f"Line {new_line_number}: Enter statement")
+
+    def update_inferred_numbering(self):
+        """Update the numbering of all inferred sentences after premise changes"""
+        # Check if edit_fields_container exists and is valid
+        if not hasattr(self, 'edit_fields_container'):
+            return
+        container = self.edit_fields_container
+        if container is None:
+            return
+            
+        # Get all layouts in the edit fields container
+        container_count = container.count()
+        for i in range(container_count):
+            item = container.itemAt(i)
+            if item is None:
+                continue
+            layout = item.layout()
+            if layout is None:
+                continue
+                
+            # The first widget in the row layout should be the line label
+            if layout.count() > 0:
+                line_label_item = layout.itemAt(0)
+                if line_label_item is None:
+                    continue
+                widget = line_label_item.widget()
+                if widget is None:
+                    continue
+                    
+                if isinstance(widget, QLabel):
+                    # Calculate new line number
+                    new_line_number = len(self.premise_fields) + i + 1
+                    widget.setText(f"{new_line_number}.")
+                    
+                    # Find the corresponding edit field and update its placeholder
+                    if i < len(self.edit_fields):
+                        edit_field = self.edit_fields[i]
+                        edit_field.setPlaceholderText(f"Line {new_line_number}: Enter statement")
+
+    def update_premise_numbering(self):
+        """Update the numbering of all premise lines after premise changes"""
+        # Check if premises_container exists and is valid
+        if not hasattr(self, 'premises_container'):
+            return
+        container = self.premises_container
+        if container is None:
+            return
+            
+        # Get all layouts in the premises container
+        container_count = container.count()
+        for i in range(container_count):
+            item = container.itemAt(i)
+            if item is None:
+                continue
+            layout = item.layout()
+            if layout is None:
+                continue
+                
+            # The first widget in the row layout should be the line label
+            if layout.count() > 0:
+                line_label_item = layout.itemAt(0)
+                if line_label_item is None:
+                    continue
+                widget = line_label_item.widget()
+                if widget is None:
+                    continue
+                    
+                if isinstance(widget, QLabel):
+                    # Calculate new line number
+                    new_line_number = i + 1
+                    widget.setText(f"{new_line_number}.")
+                    
+                    # Find the corresponding premise field and update its placeholder
+                    if i < len(self.premise_fields):
+                        premise_field = self.premise_fields[i]
+                        premise_field.setPlaceholderText(f"Line {new_line_number}: Enter premise")
+
+    def add_premise_field(self):
+        """Add a new premise field and result label to the layout"""
+        if len(self.premise_fields) < self.max_fields:
+            # Create the proof line
+            premise_line = self.proof.add_premise("")
+            
+            # Create UI for the premise line
+            self.create_ui_for_proof_line(premise_line)
+            
+            # Update line numbers in UI
+            self.proof.renumber_lines()
+            self.update_all_ui_line_numbers()
+            
+            # Update tab order
+            self.update_tab_order()
+            
+            # Enable/disable add button based on field count
+            self.update_add_premise_button_state()
+            
+            return premise_line
+
+    def on_field_focus(self, field, event):
+        """Track which field has focus"""
+        self.last_focused_field = field
+
+    def on_justification_focus(self, field, event):
+        """Track which justification field has focus"""
+        self.last_focused_justification = field
+
+    def get_focused_field_index(self):
+        """Get the index of the currently focused field, or None if no field is focused"""
+        # Check edit fields first
+        for i, field in enumerate(self.edit_fields):
+            if field.hasFocus():
+                return i
+        
+        # Check premise fields
+        for i, field in enumerate(self.premise_fields):
+            if field.hasFocus():
+                return i
+        
+        # No field is focused
+        return None
+
+    def convert_logical_symbols_generic(self, edit_field):
+        """Generic logical symbol converter for any edit field"""
+        text = edit_field.text()
+        if '|' in text or '&' in text or '!' in text or '->' in text or '<->' in text or '@' in text or '€' in text:
+            # Temporarily disconnect the signal to prevent recursion
+            edit_field.textChanged.disconnect()
+            converted_text = text.replace('<->', '↔').replace('->', '→').replace('|', '∨').replace('&', '∧').replace('!', '¬').replace('@', '∀').replace('€', '∃')
+            edit_field.setText(converted_text)
+            # Reconnect the signal
+            edit_field.textChanged.connect(lambda: self.convert_logical_symbols_generic(edit_field))
+
+    def clear_edit_field_content(self, edit_field, result_label):
+        """Clear the content of a specific edit field and reset its result label"""
+        edit_field.clear()
+        self.update_result_label(result_label, None, is_error=True)
+
+    def clear_premise_field_content(self, edit_field):
+        """Clear the content of a specific premise field and remove it from the list"""
+        edit_field.clear()
+        # Remove the field from the premise_fields list
+        if edit_field in self.premise_fields:
+            self.premise_fields.remove(edit_field)
+            # Update numbering of inferred sentences
+            self.update_inferred_numbering()
+
+    def remove_edit_line(self, edit_field, justification_field, result_label, row_layout):
+        """Remove an entire edit line and renumber remaining lines"""
+        # Find the index of this edit field
+        if edit_field in self.edit_fields:
+            index = self.edit_fields.index(edit_field)
+            
+            # Remove from lists
+            self.edit_fields.pop(index)
+            if justification_field in self.justification_fields:
+                self.justification_fields.pop(index)
+            if result_label in self.result_labels:
+                self.result_labels.pop(index)
+            
+            # Remove all widgets from the row layout
+            while row_layout.count() > 0:
+                item = row_layout.takeAt(0)
+                if item is not None and item.widget() is not None:
+                    item.widget().deleteLater()
+            
+            # Remove the row layout from the container
+            if hasattr(self, 'edit_fields_container') and self.edit_fields_container is not None:
+                # Find and remove the row layout from the container
+                for i in range(self.edit_fields_container.count()):
+                    item = self.edit_fields_container.itemAt(i)
+                    if item is not None and item.layout() == row_layout:
+                        self.edit_fields_container.removeItem(item)
+                        break
+            
+            # Update subproof tracking if this was a subproof line
+            if index in self.subproof_levels:
+                self.subproof_levels.remove(index)
+                # Adjust indices for lines after the removed line
+                self.subproof_levels = [i if i < index else i - 1 for i in self.subproof_levels]
+                # Recalculate current subproof level
+                self.current_subproof_level = len(self.subproof_levels)
+            
+            # Update numbering of all remaining inferred lines
+            self.update_inferred_numbering()
+            
+            # Update tab order
+            self.update_tab_order()
+            
+            # Enable/disable add button based on field count
+            self.update_add_button_state()
+            
+            # Update subproof button visibility (only if buttons exist)
+            if hasattr(self, 'add_field_button'):
+                self.update_subproof_buttons()
+
+    def remove_premise_line(self, premise_field, row_layout):
+        """Remove an entire premise line and renumber remaining lines"""
+        # Find the index of this premise field
+        if premise_field in self.premise_fields:
+            index = self.premise_fields.index(premise_field)
+            
+            # Remove from list
+            self.premise_fields.pop(index)
+            
+            # Remove all widgets from the row layout
+            while row_layout.count() > 0:
+                item = row_layout.takeAt(0)
+                if item is not None and item.widget() is not None:
+                    item.widget().deleteLater()
+            
+            # Remove the row layout from the container
+            if hasattr(self, 'premises_container') and self.premises_container is not None:
+                # Find and remove the row layout from the container
+                for i in range(self.premises_container.count()):
+                    item = self.premises_container.itemAt(i)
+                    if item is not None and item.layout() == row_layout:
+                        self.premises_container.removeItem(item)
+                        break
+            
+            # Update numbering of all remaining premise lines
+            self.update_premise_numbering()
+            
+            # Update numbering of inferred sentences
+            self.update_inferred_numbering()
+            
+            # Update tab order
+            self.update_tab_order()
+            
+            # Enable/disable add button based on field count
+            self.update_add_premise_button_state()
+
+    def update_add_button_state(self):
+        """Enable/disable add button based on field count"""
+        # Check if edit_fields_container exists and is valid
+        if not hasattr(self, 'edit_fields_container') or self.edit_fields_container is None:
+            return
+            
+        # Find the add button (it's the button before the check proof button)
+        for i in reversed(range(self.edit_fields_container.count())):
+            item = self.edit_fields_container.itemAt(i)
+            if item is not None:
+                widget = item.widget()
+                if isinstance(widget, QPushButton) and widget.text() == "+":
+                    widget.setEnabled(len(self.edit_fields) < self.max_fields)
+                    break
+
+    def update_add_premise_button_state(self):
+        """Enable/disable add button based on field count"""
+        # Check if premises_container exists and is valid
+        if not hasattr(self, 'premises_container') or self.premises_container is None:
+            return
+            
+        # Find the add button (it's the button before the check proof button)
+        for i in reversed(range(self.premises_container.count())):
+            item = self.premises_container.itemAt(i)
+            if item is not None:
+                widget = item.widget()
+                if isinstance(widget, QPushButton) and widget.text() == "+":
+                    widget.setEnabled(len(self.premise_fields) < self.max_fields)
+                    break
+
+    def update_subproof_buttons(self):
+        """Update the visibility of subproof-related buttons based on current context"""
+        if self.proof.current_subproof:
+            # We're in a subproof - show subproof buttons, hide regular buttons
+            self.add_field_button.setVisible(False)
+            self.add_subproof_button.setVisible(False)
+            self.add_subproof_line_button.setVisible(True)
+            self.add_nested_subproof_button.setVisible(True)
+            self.finish_subproof_line_button.setVisible(True)
+            self.finish_subproof_new_button.setVisible(True)
+        else:
+            # We're in the main proof - show regular buttons, hide subproof buttons
+            self.add_field_button.setVisible(True)
+            self.add_subproof_button.setVisible(True)
+            self.add_subproof_line_button.setVisible(False)
+            self.add_nested_subproof_button.setVisible(False)
+            self.finish_subproof_line_button.setVisible(False)
+            self.finish_subproof_new_button.setVisible(False)
+
+    def finish_subproof_add_line(self):
+        """Finish current subproof and add a line at the upper level"""
+        if self.proof.current_subproof:
+            # End the current subproof
+            self.proof.end_current_subproof()
+            
+            # Update button visibility (only if buttons exist)
+            if hasattr(self, 'add_field_button'):
+                self.update_subproof_buttons()
+            
+            # Add a new line at the current level
+            self.add_edit_field_new()
+
+    def add_subproof_line(self, insert_after_index=None):
+        """Add a new line at the current subproof level"""
+        if len(self.edit_fields) < self.max_fields:
+            # Determine where to insert the new field
+            if insert_after_index is None:
+                # Insert at the end
+                insert_position = len(self.edit_fields)
+            else:
+                # Insert after the specified index
+                insert_position = insert_after_index + 1
+            
+            # Create horizontal layout for this field
+            row_layout = QHBoxLayout()
+            row_layout.setSpacing(6)
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            
+            # Create line number label - start after premises
+            # Calculate the correct line number based on where this will be inserted
+            line_number = len(self.premise_fields) + insert_position + 1
+            line_label = QLabel(f"{line_number}.")
+            line_label.setFixedSize(*config.LINE_LABEL_SIZE)
+            line_label.setAlignment(Qt.Alignment(0x0004))
+            line_label.setStyleSheet(config.STYLES["line_label"])
+            row_layout.addWidget(line_label)
+            row_layout.addWidget(self._create_fitch_vertical_bar())
+            
+            # Add indentation for current subproof level
+            spacer = QWidget()
+            spacer.setFixedWidth(config.INDENTATION_WIDTH * self.current_subproof_level)
+            spacer.setStyleSheet(TRANSPARENT_STYLE)
+            row_layout.addWidget(spacer)
+            
+            # Create edit field using FocusTrackingLineEdit
+            field = FocusTrackingLineEdit(focus_callback=self.on_field_focus)
+            field.setFocusPolicy(Qt.StrongFocus)
+            field.setPlaceholderText(f"Line {line_number}: Enter statement")
+            field.setMinimumHeight(config.PROOF_ROW_HEIGHT)
+            field.setStyleSheet(config.STYLES["proof_statement_field"])
+            field.textChanged.connect(lambda: self.convert_logical_symbols_generic(field))
+            row_layout.addWidget(field, 1)
+            self.edit_fields.append(field)
+            
+            # Create justification field
+            justification_field = FocusTrackingLineEdit(focus_callback=self.on_justification_focus)
+            justification_field.setFixedWidth(config.JUSTIFICATION_FIELD_WIDTH)
+            justification_field.setPlaceholderText("Rule")
+            justification_field.setStyleSheet(config.STYLES["justification_field"])
+            justification_field.setMinimumHeight(config.PROOF_ROW_HEIGHT)
+            justification_field.textChanged.connect(lambda: self.convert_logical_symbols_generic(justification_field))
+            row_layout.addWidget(justification_field)
+            self.justification_fields.append(justification_field)
+            
+            # Create result label (status indicator) before remove button to align with goal row
+            result_symbol, result_style = result_visual(PENDING_STATE)
+            result_label = QLabel(result_symbol)
+            result_label.setFixedSize(*config.RESULT_LABEL_SIZE)
+            result_label.setAlignment(Qt.Alignment(0x0004))
+            result_label.setStyleSheet(result_style)
+            row_layout.addWidget(result_label)
+            
+            # Create clear button for this field
+            clear_button = QPushButton("X")
+            clear_button.setFixedSize(*config.BUTTON_SIZE_MEDIUM)
+            clear_button.setStyleSheet(config.STYLES["clear_button"])
+            clear_button.setToolTip("Remove inferred sentence")
+            row_layout.addWidget(clear_button)
+            
+            # Insert the new field at the specified position
+            self.edit_fields.insert(insert_position, field)
+            self.justification_fields.insert(insert_position, justification_field)
+            self.result_labels.insert(insert_position, result_label)
+            
+            # Insert the layout at the correct position in the container
+            self.edit_fields_container.insertLayout(insert_position, row_layout)
+            
+            # Now set the clear button callback to remove the entire line
+            clear_button.clicked.connect(lambda: self.remove_edit_line(field, justification_field, result_label, row_layout))
+            
+            # Update line numbers for fields after the insertion
+            self.update_line_numbers_after_insertion(insert_position)
+            
+            # Update tab order
+            self.update_tab_order()
+            
+            # Enable/disable add button based on field count
+            self.update_add_button_state()
+            
+            # Update subproof button visibility (only if buttons exist)
+            if hasattr(self, 'add_field_button'):
+                self.update_subproof_buttons()
+
+    def add_nested_subproof(self):
+        """Add a new nested subproof within the current subproof"""
+        if len(self.proof.lines) < self.max_fields and self.proof.current_subproof:
+            # Create the nested subproof
+            line, subproof = self.proof.start_subproof("", "")
+            
+            # Create UI for the subproof start line
+            self.create_ui_for_proof_line(line)
+            
+            # Update button visibility (only if buttons exist)
+            if hasattr(self, 'add_field_button'):
+                self.update_subproof_buttons()
+            
+            # Update tab order
+            self.update_tab_order()
+            
+            return line, subproof
+
+    def finish_subproof_start_new(self):
+        """Finish current subproof and start a new subproof"""
+        if self.proof.current_subproof:
+            # End the current subproof
+            self.proof.end_current_subproof()
+            
+            # Update button visibility (only if buttons exist)
+            if hasattr(self, 'add_field_button'):
+                self.update_subproof_buttons()
+            
+            # Start a new subproof
+            self.add_subproof_new()
+
+    def update_tab_order(self):
+        """Update the tab order for the edit fields and check proof button"""
+        # Set tab order between edit fields
+        for i in range(len(self.edit_fields) - 1):
+            if (self.edit_fields[i].window() == self.edit_fields[i + 1].window() and 
+                self.edit_fields[i].window() is not None):
+                self.setTabOrder(self.edit_fields[i], self.edit_fields[i + 1])
+        
+        # Set tab order from last field to check proof button
+        if (self.edit_fields and hasattr(self, 'check_proof_button') and 
+            self.edit_fields[-1].window() == self.check_proof_button.window() and
+            self.edit_fields[-1].window() is not None):
+            self.setTabOrder(self.edit_fields[-1], self.check_proof_button)
+
+        # Set tab order between justification fields
+        for i in range(len(self.justification_fields) - 1):
+            if (self.justification_fields[i].window() == self.justification_fields[i + 1].window() and
+                self.justification_fields[i].window() is not None):
+                self.setTabOrder(self.justification_fields[i], self.justification_fields[i + 1])
+
+        # Set tab order from last justification field to check proof button
+        if (self.justification_fields and hasattr(self, 'check_proof_button') and
+            self.justification_fields[-1].window() == self.check_proof_button.window() and
+            self.justification_fields[-1].window() is not None):
+            self.setTabOrder(self.justification_fields[-1], self.check_proof_button)
+
+    def clear_proof(self):
+        """Clear all proof lines"""
+        self.clear_edit_fields()
+        # Add initial fields back using the new proof structure
+        self.add_edit_field_new()
+        self.add_edit_field_new()
+        self.add_edit_field_new()
+        self._reset_check_proof_button_style()
+
+    def new_proof(self):
+        """Create a new proof with premises and goal"""
+        # Clear all existing proof lines
+        self.clear_edit_fields()
+        
+        # Clear the goal field
+        if hasattr(self, 'goal_field'):
+            self.goal_field.clear()
+        
+        # Clear the goal justification field
+        if hasattr(self, 'goal_justification_field'):
+            self.goal_justification_field.clear()
+
+        # Clear the goal result label
+        if hasattr(self, 'goal_result_label'):
+            self.set_result_state(self.goal_result_label, PENDING_STATE)
+        
+        # Add one premise field
+        self.add_premise_field()
+        
+        # Add one inferred sentence field
+        self.add_edit_field_new()
+        
+        # Update button visibility (only if buttons exist)
+        if hasattr(self, 'add_field_button'):
+            self.update_subproof_buttons()
+        
+        # Set focus to the first premise field
+        if self.premise_fields:
+            self.premise_fields[0].setFocus()
+
+        self._reset_check_proof_button_style()
+
+    def clear_edit_fields(self):
+        """Clear all edit fields and result labels"""
+        # Clear the premises container layout
+        while self.premises_container.count():
+            child = self.premises_container.takeAt(0)
+            if child is not None:
+                widget = child.widget()
+                if widget is not None:
+                    widget.deleteLater()
+                else:
+                    layout = child.layout()
+                    if layout is not None:
+                        while layout.count():
+                            subchild = layout.takeAt(0)
+                            if subchild is not None and subchild.widget() is not None:
+                                subchild.widget().deleteLater()
+        
+        # Clear the edit fields container layout
+        while self.edit_fields_container.count():
+            child = self.edit_fields_container.takeAt(0)
+            if child is not None:
+                widget = child.widget()
+                if widget is not None:
+                    widget.deleteLater()
+                else:
+                    layout = child.layout()
+                    if layout is not None:
+                        while layout.count():
+                            subchild = layout.takeAt(0)
+                            if subchild is not None and subchild.widget() is not None:
+                                subchild.widget().deleteLater()
+        
+        # Clear the lists
+        self.edit_fields.clear()
+        self.premise_fields.clear()
+        self.justification_fields.clear()
+        self.result_labels.clear()
+        self.line_ui_map.clear()
+        
+        # Clear the proof structure
+        self.proof = Proof()
+        
+        # Update button visibility (only if buttons exist)
+        if hasattr(self, 'add_field_button'):
+            self.update_subproof_buttons()
+
+    def _get_line_ui(self, proof_line):
+        """Return UI references for a proof line."""
+        return self.line_ui_map.get(proof_line, {})
+
+    def _register_line_ui(self, proof_line, ui_elements):
+        """Store UI references for a proof line."""
+        self.line_ui_map[proof_line] = ui_elements
+
+    def _unregister_line_ui(self, proof_line):
+        """Remove UI references for a proof line."""
+        self.line_ui_map.pop(proof_line, None)
+
+    def _create_fitch_vertical_bar(self):
+        """Create a vertical Fitch-style bar used in proof rows."""
+        bar = QWidget()
+        bar.setFixedWidth(config.FITCH_BAR_WIDTH)
+        bar.setMinimumHeight(config.PROOF_ROW_HEIGHT)
+        bar.setStyleSheet(config.STYLES["fitch_vertical_bar"])
+        return bar
+
+    def create_ui_for_proof_line(self, proof_line, insert_position=None):
+        """Create UI elements for a proof line and add them to the layout"""
+        # Create horizontal layout for this line
+        row_layout = QHBoxLayout()
+        row_layout.setSpacing(6)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        # Create line number label (left of Fitch bar).
+        line_label = QLabel(f"{proof_line.line_number}.")
+        line_label.setFixedSize(*config.LINE_LABEL_SIZE)
+        line_label.setAlignment(Qt.Alignment(0x0004))
+        line_label.setStyleSheet(line_label_style(proof_line.line_type))
+        row_layout.addWidget(line_label)
+        row_layout.addWidget(self._create_fitch_vertical_bar())
+
+        # Add indentation based on subproof nesting.
+        indentation_level = proof_line.get_indentation_level()
+        if indentation_level > 0:
+            spacer = QWidget()
+            spacer.setFixedWidth(config.INDENTATION_WIDTH * indentation_level)
+            spacer.setStyleSheet(TRANSPARENT_STYLE)
+            row_layout.addWidget(spacer)
+        
+        # Create edit field
+        field = FocusTrackingLineEdit(focus_callback=self.on_field_focus)
+        field.setFocusPolicy(Qt.StrongFocus)
+        field.setPlaceholderText(statement_placeholder(proof_line.line_type, proof_line.line_number))
+        field.setMinimumHeight(config.PROOF_ROW_HEIGHT)
+        field.setStyleSheet(config.STYLES["proof_statement_field"])
+        field.textChanged.connect(lambda: self.convert_logical_symbols_generic(field))
+        row_layout.addWidget(field, 1)
+        
+        # Create justification field (only for non-premise lines)
+        justification_field = None
+        if proof_line.line_type != "premise":
+            justification_field = FocusTrackingLineEdit(focus_callback=self.on_justification_focus)
+            justification_field.setFixedWidth(config.JUSTIFICATION_FIELD_WIDTH)
+            justification_field.setPlaceholderText("Rule")
+            justification_field.setStyleSheet(config.STYLES["justification_field"])
+            justification_field.setMinimumHeight(config.PROOF_ROW_HEIGHT)
+            justification_field.textChanged.connect(lambda: self.convert_logical_symbols_generic(justification_field))
+            row_layout.addWidget(justification_field)
+        
+        # Create result label before clear button on inferred lines (aligns with goal row)
+        result_label = None
+        if proof_line.line_type != "premise":
+            result_symbol, result_style = result_visual(PENDING_STATE)
+            result_label = QLabel(result_symbol)
+            result_label.setFixedSize(*config.RESULT_LABEL_SIZE)
+            result_label.setAlignment(Qt.Alignment(0x0004))
+            result_label.setStyleSheet(result_style)
+            row_layout.addWidget(result_label)
+        
+        # Create clear button
+        clear_button = QPushButton("X")
+        clear_button.setFixedSize(*config.BUTTON_SIZE_MEDIUM)
+        clear_button.setStyleSheet(config.STYLES["clear_button"])
+        if proof_line.line_type == "premise":
+            clear_button.setToolTip("Remove premise")
+        else:
+            clear_button.setToolTip("Remove inferred sentence")
+        row_layout.addWidget(clear_button)
+        
+        # Store UI references in MainWindow-owned mapping
+        ui_elements = {
+            'field': field,
+            'justification_field': justification_field,
+            'line_label': line_label,
+            'result_label': result_label,
+            'clear_button': clear_button,
+            'row_layout': row_layout
+        }
+        self._register_line_ui(proof_line, ui_elements)
+        
+        # Add to UI lists for backward compatibility
+        if proof_line.line_type == "premise":
+            self.premise_fields.append(field)
+            # Add to premises container
+            if insert_position is not None:
+                self.premises_container.insertLayout(insert_position, row_layout)
+            else:
+                self.premises_container.addLayout(row_layout)
+        else:
+            self.edit_fields.append(field)
+            if justification_field:
+                self.justification_fields.append(justification_field)
+            if result_label:
+                self.result_labels.append(result_label)
+            # Add to edit fields container
+            if insert_position is not None:
+                self.edit_fields_container.insertLayout(insert_position, row_layout)
+            else:
+                self.edit_fields_container.addLayout(row_layout)
+        
+        # Set clear button callback
+        clear_button.clicked.connect(lambda: self.remove_proof_line(proof_line))
+        
+        return ui_elements
+
+    def remove_proof_line(self, proof_line):
+        """Remove a proof line and its UI elements"""
+        # Check if this is a subproof start line
+        if proof_line.line_type == "subproof_start" and hasattr(proof_line, 'subproof') and proof_line.subproof:
+            # Get the subproof and count its lines
+            subproof = proof_line.subproof
+            subproof_lines = self.proof.get_lines_in_subproof(subproof)
+            line_count = len(subproof_lines)
+            
+            # Create warning message
+            if line_count == 1:
+                message = f"This will delete the entire subproof (1 line).\n\nAre you sure you want to delete the whole subproof?"
+            else:
+                message = f"This will delete the entire subproof ({line_count} lines including all nested subproofs).\n\nAre you sure you want to delete the whole subproof?"
+            
+            # Show confirmation dialog
+            reply = QMessageBox.question(
+                self, 
+                "Delete Subproof", 
+                message,
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No
+            )
+            
+            if reply == QMessageBox.No:
+                return  # User cancelled
+            
+            # Delete the entire subproof
+            deleted_lines = self.proof.delete_subproof(subproof)
+            
+            # Remove UI elements for all deleted lines
+            for deleted_line in deleted_lines:
+                deleted_line_ui = self._get_line_ui(deleted_line)
+                if 'row_layout' in deleted_line_ui:
+                    row_layout = deleted_line_ui['row_layout']
+                    # Remove all widgets from the row layout
+                    while row_layout.count() > 0:
+                        item = row_layout.takeAt(0)
+                        if item is not None and item.widget() is not None:
+                            item.widget().deleteLater()
+                    
+                    # Remove the row layout from the container
+                    if hasattr(self, 'edit_fields_container') and self.edit_fields_container is not None:
+                        for i in range(self.edit_fields_container.count()):
+                            item = self.edit_fields_container.itemAt(i)
+                            if item is not None and item.layout() == row_layout:
+                                self.edit_fields_container.removeItem(item)
+                                break
+                    
+                    # Remove from UI lists
+                    if deleted_line_ui.get('field') in self.edit_fields:
+                        self.edit_fields.remove(deleted_line_ui['field'])
+                    if deleted_line_ui.get('justification_field') in self.justification_fields:
+                        self.justification_fields.remove(deleted_line_ui['justification_field'])
+                    if deleted_line_ui.get('result_label') in self.result_labels:
+                        self.result_labels.remove(deleted_line_ui['result_label'])
+                self._unregister_line_ui(deleted_line)
+            
+            # Update UI
+            self.proof.renumber_lines()
+            self.update_all_ui_line_numbers()
+            
+            # Update button visibility
+            if hasattr(self, 'add_field_button'):
+                self.update_subproof_buttons()
+            
+            return
+        
+        # Regular line deletion (not a subproof start)
+        # Remove from proof structure
+        if proof_line.line_type == "premise":
+            if proof_line in self.proof.premises:
+                self.proof.premises.remove(proof_line)
+        else:
+            if proof_line in self.proof.lines:
+                self.proof.lines.remove(proof_line)
+        
+        # Remove UI elements
+        proof_line_ui = self._get_line_ui(proof_line)
+        if 'row_layout' in proof_line_ui:
+            row_layout = proof_line_ui['row_layout']
+            # Remove all widgets from the row layout
+            while row_layout.count() > 0:
+                item = row_layout.takeAt(0)
+                if item is not None and item.widget() is not None:
+                    item.widget().deleteLater()
+            
+            # Remove the row layout from the container
+            if hasattr(self, 'edit_fields_container') and self.edit_fields_container is not None:
+                for i in range(self.edit_fields_container.count()):
+                    item = self.edit_fields_container.itemAt(i)
+                    if item is not None and item.layout() == row_layout:
+                        self.edit_fields_container.removeItem(item)
+                        break
+        
+        # Remove from UI lists
+        if proof_line.line_type == "premise":
+            if proof_line_ui.get('field') in self.premise_fields:
+                self.premise_fields.remove(proof_line_ui['field'])
+            if proof_line_ui.get('justification_field') in self.justification_fields:
+                self.justification_fields.remove(proof_line_ui['justification_field'])
+            if proof_line_ui.get('result_label') in self.result_labels:
+                self.result_labels.remove(proof_line_ui['result_label'])
+        else:
+            if proof_line_ui.get('field') in self.edit_fields:
+                self.edit_fields.remove(proof_line_ui['field'])
+            if proof_line_ui.get('justification_field') in self.justification_fields:
+                self.justification_fields.remove(proof_line_ui['justification_field'])
+            if proof_line_ui.get('result_label') in self.result_labels:
+                self.result_labels.remove(proof_line_ui['result_label'])
+        self._unregister_line_ui(proof_line)
+        
+        # Renumber lines
+        self.proof.renumber_lines()
+        self.update_all_ui_line_numbers()
+
+    def update_all_ui_line_numbers(self):
+        """Update all UI line numbers based on the proof structure"""
+        # Update premises
+        for premise in self.proof.premises:
+            premise_ui = self._get_line_ui(premise)
+            if 'line_label' in premise_ui:
+                premise_ui['line_label'].setText(f"{premise.line_number}.")
+            if 'field' in premise_ui:
+                premise_ui['field'].setPlaceholderText(
+                    statement_placeholder(premise.line_type, premise.line_number)
+                )
+        
+        # Update inferred lines
+        for line in self.proof.lines:
+            line_ui = self._get_line_ui(line)
+            if 'line_label' in line_ui:
+                line_ui['line_label'].setText(f"{line.line_number}.")
+            if 'field' in line_ui:
+                line_ui['field'].setPlaceholderText(
+                    statement_placeholder(line.line_type, line.line_number)
+                )
+
+    def _reset_check_proof_button_style(self):
+        """Gray: initial state or after reset; incomplete check result uses the same style."""
+        if hasattr(self, "check_proof_button"):
+            self.check_proof_button.setStyleSheet(config.STYLES["check_button_neutral"])
+
+    def set_result_state(self, label, state):
+        """Apply a presentation state to a result label."""
+        symbol, style = result_visual(state)
+        label.setText(symbol)
+        label.setStyleSheet(style)
+
+    def update_result_label(self, label, result, is_error=False):
+        """Update a result label with the appropriate symbol and color"""
+        if is_error:
+            self.set_result_state(label, "error")
+        elif result is True:
+            self.set_result_state(label, "valid")
+        elif result is False:
+            self.set_result_state(label, "invalid")
+        else:
+            self.set_result_state(label, PENDING_STATE)
+
+    def check_proof(self):
+        """Check the Fitch proof for validity using the new proof structure"""
+        # First, sync the proof structure with the UI
+        self.sync_proof_with_ui()
+        default_just_style = config.STYLES["justification_field"]
+        invalid_just_style = (
+            default_just_style
+            + "\nQLineEdit { border: 2px solid #c62828; }\n"
+        )
+        for line in self.proof.lines:
+            line_ui = self._get_line_ui(line)
+            jf = line_ui.get('justification_field')
+            if jf:
+                jf.setToolTip("")
+                jf.setStyleSheet(default_just_style)
+        if hasattr(self, 'goal_justification_field'):
+            self.goal_justification_field.setToolTip("")
+            self.goal_justification_field.setStyleSheet(default_just_style)
+
+        goal_input = self.goal_field.text().strip() if hasattr(self, 'goal_field') else ''
+        goal_justification = self.goal_justification_field.text().strip() if hasattr(self, 'goal_justification_field') else ''
+        validation_summary = self.validation_service.validate_proof(
+            self.proof,
+            goal_input,
+            goal_justification,
+        )
+        
+        # Check each line in the proof structure
+        for line in self.proof.lines:
+            line_ui = self._get_line_ui(line)
+            if 'result_label' in line_ui:
+                result_label = line_ui['result_label']
+                feedback = validation_summary.line_results.get(line.line_number)
+                if feedback:
+                    self.set_result_state(result_label, feedback.state)
+            jf = line_ui.get('justification_field')
+            feedback = validation_summary.line_results.get(line.line_number)
+            if jf and feedback and feedback.state in (INVALID_STATE, ERROR_STATE) and feedback.message:
+                jf.setToolTip(feedback.message)
+                jf.setStyleSheet(invalid_just_style)
+        
+        # Check the goal line
+        if hasattr(self, 'goal_result_label'):
+            self.set_result_state(self.goal_result_label, validation_summary.goal_result.state)
+        if hasattr(self, 'goal_justification_field'):
+            gr = validation_summary.goal_result
+            if gr.state in (INVALID_STATE, ERROR_STATE) and gr.message:
+                self.goal_justification_field.setToolTip(gr.message)
+                self.goal_justification_field.setStyleSheet(invalid_just_style)
+
+        premise_incomplete = any(
+            not (p.statement or '').strip() for p in self.proof.premises
+        )
+        line_feedbacks = list(validation_summary.line_results.values())
+        any_line_error = any(fb.state == ERROR_STATE for fb in line_feedbacks)
+        any_line_invalid = any(fb.state == INVALID_STATE for fb in line_feedbacks)
+        gr = validation_summary.goal_result
+        goal_error = gr.state == ERROR_STATE
+        goal_invalid = gr.state == INVALID_STATE
+
+        all_ok = (
+            not premise_incomplete
+            and not any_line_error
+            and not any_line_invalid
+            and not goal_error
+            and not goal_invalid
+        )
+        if hasattr(self, "check_proof_button"):
+            if all_ok:
+                self.check_proof_button.setStyleSheet(config.STYLES["check_button_success"])
+            elif any_line_invalid or goal_invalid:
+                self.check_proof_button.setStyleSheet(config.STYLES["check_button_error"])
+            else:
+                self._reset_check_proof_button_style()
+
+    def sync_proof_with_ui(self):
+        """Sync the proof structure with the current UI state"""
+        # Sync premises
+        for premise in self.proof.premises:
+            premise_ui = self._get_line_ui(premise)
+            if 'field' in premise_ui:
+                premise.statement = premise_ui['field'].text().strip()
+        
+        # Sync inferred lines
+        for line in self.proof.lines:
+            line_ui = self._get_line_ui(line)
+            if line_ui:
+                if 'field' in line_ui:
+                    line.statement = line_ui['field'].text().strip()
+                if 'justification_field' in line_ui and line_ui['justification_field']:
+                    line.justification = line_ui['justification_field'].text().strip()
+
+    def insert_rule(self, rule):
+        """Insert Fitch rule into the focused justification field"""
+        # Try to use the last focused justification field, otherwise find the focused one
+        field = self.last_focused_justification
+        if field is None:
+            # Check if any justification field has focus
+            for justification_field in self.justification_fields:
+                if justification_field.hasFocus():
+                    field = justification_field
+                    break
+            
+            # If no justification field has focus, check goal justification field
+            if field is None and hasattr(self, 'goal_justification_field') and self.goal_justification_field.hasFocus():
+                field = self.goal_justification_field
+        
+        # If still no field found, don't insert anything (rules should only go in justification fields)
+        if field is not None:
+            self.insert_text(rule, field)
+
+    def insert_operator(self, operator):
+        """Insert logical operator into the focused text field"""
+        # Try to use the last focused edit field, otherwise find the focused one
+        field = self.last_focused_field
+        if field is None:
+            for edit_field in self.edit_fields:
+                if edit_field.hasFocus():
+                    field = edit_field
+                    break
+        self.insert_text(operator, field)
+
+    def insert_predicate(self, predicate):
+        """Insert predicate into the focused text field"""
+        # Try to use the last focused edit field, otherwise find the focused one
+        field = self.last_focused_field
+        if field is None:
+            for edit_field in self.edit_fields:
+                if edit_field.hasFocus():
+                    field = edit_field
+                    break
+        self.insert_text(predicate, field)
+
+    def insert_text(self, text, field=None):
+        """Insert text into the specified field at cursor position"""
+        # If no field specified, try to find the focused field
+        if field is None:
+            # Check if any justification field has focus
+            for justification_field in self.justification_fields:
+                if justification_field.hasFocus():
+                    field = justification_field
+                    break
+            
+            # If no justification field has focus, check edit fields
+            if field is None:
+                for edit_field in self.edit_fields:
+                    if edit_field.hasFocus():
+                        field = edit_field
+                        break
+            
+            # If still no field has focus, check if goal justification field has focus
+            if field is None and hasattr(self, 'goal_justification_field') and self.goal_justification_field.hasFocus():
+                field = self.goal_justification_field
+            
+            # If still no field has focus, use the first edit field
+            if field is None and self.edit_fields:
+                field = self.edit_fields[0]
+        
+        if field:
+            # Store current cursor position
+            cursor_pos = field.cursorPosition()
+            current_text = field.text()
+            
+            # Insert the text
+            new_text = current_text[:cursor_pos] + text + current_text[cursor_pos:]
+            field.setText(new_text)
+            
+            # Move cursor to end of inserted text
+            new_cursor_pos = cursor_pos + len(text)
+            field.setCursorPosition(new_cursor_pos)
+            
+            # Set focus back to the input field
+            field.setFocus()
+
+    def save_proof(self):
+        """Save the current proof to a file"""
+        filename, _ = QFileDialog.getSaveFileName(
+            self, 
+            "Save Proof", 
+            "", 
+            "Proof Files (*.proof);;JSON Files (*.json);;All Files (*)"
+        )
+        
+        if filename:
+            if not filename.endswith('.proof') and not filename.endswith('.json'):
+                filename += '.proof'
+            
+            # Collect current proof lines from all fields
+            proof_lines = {}
+            for i, field in enumerate(self.edit_fields):
+                proof_lines[f"line{i+1}"] = field.text()
+            
+            try:
+                with open(filename, 'w') as f:
+                    json.dump(proof_lines, f, indent=2)
+                QMessageBox.information(self, "Success", f"Proof saved to {filename}")
+            except Exception as e:
+                QMessageBox.critical(self, "Error", f"Failed to save proof: {str(e)}")
+
+    def load_proof(self):
+        """Load a proof from a file"""
+        filename, _ = QFileDialog.getOpenFileName(
+            self, 
+            "Load Proof", 
+            "", 
+            "Proof Files (*.proof);;JSON Files (*.json);;All Files (*)"
+        )
+        
+        if filename:
+            try:
+                with open(filename, 'r') as f:
+                    proof_lines = json.load(f)
+                
+                # Clear existing fields and add new ones based on loaded proof
+                self.clear_edit_fields()
+                for i in range(len(proof_lines)):
+                    self.add_edit_field_new()
+                    if i < len(self.edit_fields):
+                        self.edit_fields[i].setText(proof_lines.get(f"line{i+1}", ""))
+
+                self._reset_check_proof_button_style()
+                QMessageBox.information(self, "Success", f"Proof loaded from {filename}")
+            except Exception as e:
+                QMessageBox.critical(self, "Error", f"Failed to load proof: {str(e)}")
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Tab:
+            # Tab navigation is handled by Qt's tab order system
+            super().keyPressEvent(event)
+        elif event.key() == Qt.Key_Return or event.key() == Qt.Key_Enter:
+            # Check if any edit field or check proof button has focus
+            focused_widget = self.focusWidget()
+            if focused_widget in self.edit_fields or focused_widget == self.check_proof_button:
+                self.check_proof()
+        else:
+            super().keyPressEvent(event)
+
+if __name__ == '__main__':
+    app = QApplication(sys.argv)
+    main_window = MainWindow()
+    main_window.show()
+    sys.exit(app.exec_()) 

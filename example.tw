@@ -1,0 +1,27 @@
+{
+  "version": "1.0",
+  "grid_size": 8,
+  "blocks": [
+    {
+      "x": 0,
+      "y": 0,
+      "size": "medium",
+      "shape": "cube",
+      "name": "a"
+    },
+    {
+      "x": 3,
+      "y": 3,
+      "size": "medium",
+      "shape": "dodecahedron",
+      "name": "b"
+    },
+    {
+      "x": 5,
+      "y": 5,
+      "size": "medium",
+      "shape": "tetrahedron",
+      "name": "c"
+    }
+  ]
+}
