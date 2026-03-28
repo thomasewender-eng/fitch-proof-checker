@@ -15,6 +15,11 @@ Date: [Current Date]
 Version: 1.0
 """
 
+import re
+
+from predicate_parser import PredicateParser
+
+
 class ProofLine:
     """Represents a single line in a Fitch proof"""
     def __init__(self, line_number, statement, justification, line_type="inferred"):
@@ -96,6 +101,7 @@ class Proof:
         self.subproofs = []  # List of Subproof objects
         self.current_subproof = None  # Currently active subproof
         self.next_line_number = 1  # Next available line number
+        self._predicate_parser = PredicateParser()
         
     def add_premise(self, statement):
         """Add a premise to the proof"""
@@ -309,9 +315,13 @@ class Proof:
             return "", []
 
         rules = [
+            "Reiter", "Reit", "R",
             "∧E", "&E", "^E",
             "∧I", "&I", "^I",
+            "∨I", "|I",
             "→E", "->E", "→I", "->I",
+            "=E",
+            "=I",
         ]
 
         for rule in rules:
@@ -368,6 +378,14 @@ class Proof:
                 referenced_lines[1]
             )
 
+        if rule in ["∨I", "|I"]:
+            if len(referenced_lines) != 1:
+                return False, "∨I requires exactly one referenced line (e.g. ∨I1)"
+            return self.validate_disjunction_introduction(
+                line_number,
+                referenced_lines[0],
+            )
+
         if rule in ["∧E", "&E", "^E"]:
             if len(referenced_lines) != 1:
                 return False, "∧E requires exactly one referenced line"
@@ -375,6 +393,28 @@ class Proof:
                 line_number,
                 referenced_lines[0]
             )
+
+        if rule in ["R", "Reit", "Reiter"]:
+            if len(referenced_lines) != 1:
+                return False, "R requires exactly one referenced line (e.g. R1)"
+            return self.validate_reiteration(
+                line_number,
+                referenced_lines[0],
+            )
+
+        if rule == "=E":
+            if len(referenced_lines) != 2:
+                return False, "=E requires exactly two cited lines (formula, then identity), e.g. =E1,2"
+            return self.validate_equality_elimination(
+                line_number,
+                referenced_lines[0],
+                referenced_lines[1],
+            )
+
+        if rule == "=I":
+            if len(referenced_lines) != 0:
+                return False, "=I does not cite any lines (use '=I' alone)"
+            return self.validate_equality_introduction(line_number)
 
         return None, f"Rule '{line.justification}' is not yet implemented"
 
@@ -479,6 +519,186 @@ class Proof:
                 break
             s = stripped
         return None, None
+
+    def _split_top_level_disjunction(self, statement):
+        """Split on ∨ or | at the outermost level; peel redundant outer grouping first."""
+        disj_ops = {"∨", "|"}
+        s = (statement or "").strip()
+        while s:
+            left, right = self._split_top_level_binary(s, disj_ops)
+            if left is not None and right is not None:
+                return left, right
+            stripped = self._strip_outer_grouping(s)
+            if stripped == s:
+                break
+            s = stripped
+        return None, None
+
+    def _split_top_level_equality(self, statement):
+        """Split on = at the outermost level; peel redundant outer ( ) / [ ] / {{ }} first."""
+        eq_ops = {"="}
+        s = (statement or "").strip()
+        while s:
+            left, right = self._split_top_level_binary(s, eq_ops)
+            if left is not None and right is not None:
+                return left, right
+            stripped = self._strip_outer_grouping(s)
+            if stripped == s:
+                break
+            s = stripped
+        return None, None
+
+    _IDENT_TERM_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+    def _statement_is_only_atomic_identity(self, statement: str) -> bool:
+        """True iff the whole statement is a single equality between two simple names (e.g. a=b)."""
+        s = self._strip_outer_grouping((statement or "").strip())
+        left, right = self._split_top_level_equality(s)
+        if left is None or right is None:
+            return False
+        lid = left.strip()
+        rid = right.strip()
+        if not self._IDENT_TERM_RE.match(lid) or not self._IDENT_TERM_RE.match(rid):
+            return False
+        compact = re.sub(r"\s+", "", s)
+        return compact == f"{lid}={rid}"
+
+    def _substitute_term_in_parsed(self, expr, old: str, new: str):
+        """Replace every free occurrence of constant name `old` with `new` in a parsed formula."""
+        if isinstance(expr, tuple) and len(expr) == 2:
+            pred, args = expr
+            return (pred, [new if a == old else a for a in args])
+        if not isinstance(expr, list) or not expr:
+            return expr
+        head = expr[0]
+        if head in ("!", "¬"):
+            return [head, self._substitute_term_in_parsed(expr[1], old, new)]
+        if len(expr) == 3 and head in (
+            "&",
+            "∧",
+            "|",
+            "∨",
+            "->",
+            "→",
+            "<->",
+            "↔",
+        ):
+            return [
+                head,
+                self._substitute_term_in_parsed(expr[1], old, new),
+                self._substitute_term_in_parsed(expr[2], old, new),
+            ]
+        if len(expr) == 3 and head in ("∀", "@", "∃", "€"):
+            var = expr[1]
+            body = expr[2]
+            if var == old:
+                return expr
+            return [head, var, self._substitute_term_in_parsed(body, old, new)]
+        return expr
+
+    def _parsed_expressions_equal(self, a, b) -> bool:
+        """Structural equality of parse trees from PredicateParser."""
+        if type(a) is not type(b):
+            return False
+        if isinstance(a, tuple):
+            if len(a) != 2 or len(b) != 2:
+                return False
+            return a[0] == b[0] and list(a[1]) == list(b[1])
+        if isinstance(a, list):
+            if len(a) != len(b):
+                return False
+            return all(self._parsed_expressions_equal(x, y) for x, y in zip(a, b))
+        return a == b
+
+    def _identity_compact(self, statement: str):
+        """If `statement` is an atomic identity, return 't=u' with no spaces; else None."""
+        if not self._statement_is_only_atomic_identity(statement):
+            return None
+        s = self._strip_outer_grouping(statement.strip())
+        left, right = self._split_top_level_equality(s)
+        if left is None:
+            return None
+        return f"{left.strip()}={right.strip()}".replace(" ", "")
+
+    def _check_equality_elimination_statements(
+        self, formula_stmt: str, identity_stmt: str, conclusion_stmt: str
+    ):
+        """
+        =E: first cite is a formula (predicate, connectives, or atomic identity t=u);
+        second cite is atomic identity. Conclusion follows by uniform substitution of
+        one side of the second identity for the other throughout the first (e.g. a=b
+        and b=c yield a=c).
+        """
+        if not self._statement_is_only_atomic_identity(identity_stmt):
+            return (
+                False,
+                "=E requires the second cited line to be an identity (e.g. a=b)",
+            )
+        s_id = self._strip_outer_grouping(identity_stmt.strip())
+        t1, t2 = self._split_top_level_equality(s_id)
+        t1, t2 = t1.strip(), t2.strip()
+
+        if self._statement_is_only_atomic_identity(formula_stmt):
+            conc_c = self._identity_compact(conclusion_stmt)
+            if conc_c is None:
+                return (
+                    False,
+                    "When the first cited line is an identity, the conclusion must be "
+                    "an atomic identity (e.g. a=c)",
+                )
+            s_form = self._strip_outer_grouping(formula_stmt.strip())
+            l1, r1 = self._split_top_level_equality(s_form)
+            l1, r1 = l1.strip(), r1.strip()
+            for old, new in ((t1, t2), (t2, t1)):
+                nl = new if l1 == old else l1
+                nr = new if r1 == old else r1
+                if f"{nl}={nr}" == conc_c:
+                    return True, "=E rule correctly applied"
+            return (
+                False,
+                "Conclusion is not the first identity with one side of the second "
+                "identity substituted uniformly on both terms",
+            )
+
+        try:
+            parsed_form = self._predicate_parser.parse(formula_stmt.strip())
+        except ValueError as e:
+            return False, f"Cannot parse the first cited line as a formula: {e}"
+        try:
+            parsed_conc = self._predicate_parser.parse(conclusion_stmt.strip())
+        except ValueError as e:
+            return False, f"Cannot parse the conclusion: {e}"
+        for old, new in ((t1, t2), (t2, t1)):
+            cand = self._substitute_term_in_parsed(parsed_form, old, new)
+            if self._parsed_expressions_equal(cand, parsed_conc):
+                return True, "=E rule correctly applied"
+        return (
+            False,
+            "Conclusion is not the first cited formula with one side of the identity "
+            "substituted for the other (uniform substitution)",
+        )
+
+    def validate_equality_elimination(
+        self, conclusion_line_number, formula_line_number, identity_line_number
+    ):
+        """=E: cite first the formula line, then the identity line (e.g. =E1,2)."""
+        conclusion_line = self.get_line_by_number(conclusion_line_number)
+        formula_line = self.get_line_by_number(formula_line_number)
+        identity_line = self.get_line_by_number(identity_line_number)
+
+        if not all([conclusion_line, formula_line, identity_line]):
+            return False, "One or more lines not found"
+
+        if formula_line.line_number >= conclusion_line.line_number:
+            return False, "First cited line must come before the conclusion"
+        if identity_line.line_number >= conclusion_line.line_number:
+            return False, "Second cited line must come before the conclusion"
+
+        return self._check_equality_elimination_statements(
+            formula_line.statement,
+            identity_line.statement,
+            conclusion_line.statement,
+        )
 
     def validate_implication_introduction(self, conclusion_line_number):
         """Validate →I rule: check if the conclusion follows from a subproof"""
@@ -620,6 +840,152 @@ class Proof:
             f"'{left_conjunct}' or '{right_conjunct}'"
         )
 
+    def validate_disjunction_introduction(self, conclusion_line_number, premise_line_number):
+        """Validate ∨I: from A infer A∨B (or B∨A); cited line must match one disjunct."""
+        conclusion_line = self.get_line_by_number(conclusion_line_number)
+        premise_line = self.get_line_by_number(premise_line_number)
+
+        if not all([conclusion_line, premise_line]):
+            return False, "One or more lines not found"
+
+        if premise_line.line_number >= conclusion_line.line_number:
+            return False, "Referenced line must come before the conclusion"
+
+        stmt = conclusion_line.statement
+        if "∨" not in stmt and "|" not in stmt:
+            return False, "Conclusion is not a disjunction"
+
+        left_disjunct, right_disjunct = self._split_top_level_disjunction(stmt)
+        if left_disjunct is None or right_disjunct is None:
+            return False, "Invalid disjunction format in conclusion"
+
+        prem = premise_line.statement.strip()
+        if self._statements_equivalent(prem, left_disjunct) or self._statements_equivalent(
+            prem, right_disjunct
+        ):
+            return True, "∨I rule correctly applied"
+
+        return False, (
+            f"Premise '{prem}' is not the left or right disjunct of "
+            f"'{stmt.strip()}'"
+        )
+
+    def _innermost_subproof_housing_line(self, line):
+        """Subproof that most tightly contains this line (hypothesis row counts as inside that subproof)."""
+        if line.line_type == "subproof_start" and getattr(line, "subproof", None):
+            return line.subproof
+        return getattr(line, "parent_subproof", None)
+
+    def _subproof_is_nested_within(self, inner, outer):
+        """True if inner is the same subproof as outer or nested inside it."""
+        cur = inner
+        while cur is not None:
+            if cur is outer:
+                return True
+            cur = cur.parent_subproof
+        return False
+
+    def _reiteration_scope_ok(self, source_line, conclusion_line):
+        """
+        Source is citable at conclusion if: source is on the outer proof (no enclosing
+        subproof) or conclusion lies inside the same subproof tree as source.
+        """
+        ds = self._innermost_subproof_housing_line(source_line)
+        dt = self._innermost_subproof_housing_line(conclusion_line)
+        if ds is None:
+            return True
+        if dt is None:
+            return False
+        return self._subproof_is_nested_within(dt, ds)
+
+    def validate_reiteration(self, conclusion_line_number, source_line_number):
+        """R / Reit: conclusion repeats an earlier available line."""
+        conclusion_line = self.get_line_by_number(conclusion_line_number)
+        source_line = self.get_line_by_number(source_line_number)
+
+        if not all([conclusion_line, source_line]):
+            return False, "One or more lines not found"
+
+        if source_line.line_number >= conclusion_line.line_number:
+            return False, "Referenced line must come before this line"
+
+        if not self._statements_equivalent(
+            conclusion_line.statement, source_line.statement
+        ):
+            return False, (
+                f"Sentence does not match line {source_line_number} "
+                f"('{source_line.statement.strip()}')"
+            )
+
+        if not self._reiteration_scope_ok(source_line, conclusion_line):
+            return False, "That line is not available here (subproof scope)"
+
+        return True, "R rule correctly applied"
+
+    def validate_equality_introduction(self, conclusion_line_number):
+        """=I (reflexivity): ⊢ t = t; no premises."""
+        conclusion_line = self.get_line_by_number(conclusion_line_number)
+        if not conclusion_line:
+            return False, "Line not found"
+
+        left, right = self._split_top_level_equality(conclusion_line.statement)
+        if left is None or right is None:
+            return False, "Conclusion is not an equality (use a single top-level '=')"
+
+        if not self._statements_equivalent(left, right):
+            return False, (
+                f"=I requires the same term on both sides of '=' "
+                f"(got '{left.strip()}' and '{right.strip()}')"
+            )
+
+        return True, "=I rule correctly applied"
+
+    def validate_equality_introduction_for_goal(self, goal_statement: str):
+        """=I on the goal row."""
+        left, right = self._split_top_level_equality(goal_statement)
+        if left is None or right is None:
+            return False, "Goal is not an equality (use a single top-level '=')"
+
+        if not self._statements_equivalent(left, right):
+            return False, (
+                f"=I requires the same term on both sides of '=' "
+                f"(got '{left.strip()}' and '{right.strip()}')"
+            )
+
+        return True, "=I rule correctly applied"
+
+    def validate_equality_elimination_for_goal(
+        self, goal_statement: str, formula_line_number: int, identity_line_number: int
+    ):
+        """=E on the goal row: first cite formula, second cite identity."""
+        formula_line = self.get_line_by_number(formula_line_number)
+        identity_line = self.get_line_by_number(identity_line_number)
+        if not all([formula_line, identity_line]):
+            return False, "One or more referenced lines not found"
+
+        return self._check_equality_elimination_statements(
+            formula_line.statement,
+            identity_line.statement,
+            goal_statement,
+        )
+
+    def validate_reiteration_for_goal(self, goal_statement, source_line_number):
+        """Reiteration for the goal row (only from lines not confined to a subproof)."""
+        source_line = self.get_line_by_number(source_line_number)
+        if not source_line:
+            return False, "Referenced line not found"
+
+        if not self._statements_equivalent(goal_statement, source_line.statement):
+            return False, (
+                f"Goal does not match line {source_line_number} "
+                f"('{source_line.statement.strip()}')"
+            )
+
+        if self._innermost_subproof_housing_line(source_line) is not None:
+            return False, "Cannot reiterate from inside a subproof to the goal"
+
+        return True, "R rule correctly applied"
+
     def validate_goal_derivation(self, goal_statement: str, goal_justification: str):
         """Validate the goal row using the same rules as inferred lines (no line number ordering vs goal)."""
         goal_statement = (goal_statement or "").strip()
@@ -650,12 +1016,38 @@ class Proof:
                 goal_statement, referenced_lines[0], referenced_lines[1]
             )
 
+        if rule in ["∨I", "|I"]:
+            if len(referenced_lines) != 1:
+                return False, "∨I requires exactly one referenced line (e.g. ∨I1)."
+            return self.validate_disjunction_introduction_for_goal(
+                goal_statement, referenced_lines[0]
+            )
+
         if rule in ["∧E", "&E", "^E"]:
             if len(referenced_lines) != 1:
                 return False, "∧E requires exactly one referenced line (e.g. ∧E1)."
             return self.validate_conjunction_elimination_for_goal(
                 goal_statement, referenced_lines[0]
             )
+
+        if rule in ["R", "Reit", "Reiter"]:
+            if len(referenced_lines) != 1:
+                return False, "R requires exactly one referenced line (e.g. R1)."
+            return self.validate_reiteration_for_goal(
+                goal_statement, referenced_lines[0]
+            )
+
+        if rule == "=E":
+            if len(referenced_lines) != 2:
+                return False, "=E requires exactly two cited lines (formula, then identity), e.g. =E1,2."
+            return self.validate_equality_elimination_for_goal(
+                goal_statement, referenced_lines[0], referenced_lines[1]
+            )
+
+        if rule == "=I":
+            if len(referenced_lines) != 0:
+                return False, "=I does not cite any lines (use '=I' alone)."
+            return self.validate_equality_introduction_for_goal(goal_statement)
 
         return False, f"Rule '{goal_justification}' is not yet implemented"
 
@@ -710,6 +1102,30 @@ class Proof:
         return False, (
             f"Referenced lines '{p1}' and '{p2}' do not match conjuncts "
             f"'{left_conjunct}' and '{right_conjunct}'"
+        )
+
+    def validate_disjunction_introduction_for_goal(self, goal_statement, premise_line_number):
+        """∨I where the conclusion is the goal text."""
+        premise_line = self.get_line_by_number(premise_line_number)
+        if not premise_line:
+            return False, "Referenced line not found"
+
+        g = (goal_statement or "").strip()
+        if "∨" not in g and "|" not in g:
+            return False, "Goal is not a disjunction"
+
+        left_d, right_d = self._split_top_level_disjunction(g)
+        if left_d is None or right_d is None:
+            return False, "Invalid disjunction format in goal"
+
+        prem = premise_line.statement.strip()
+        if self._statements_equivalent(prem, left_d) or self._statements_equivalent(
+            prem, right_d
+        ):
+            return True, "∨I rule correctly applied"
+
+        return False, (
+            f"Referenced line '{prem}' is not the left or right disjunct of '{g}'"
         )
 
     def validate_implication_elimination_for_goal(self, goal_statement, premise1_line_number, premise2_line_number):

@@ -5,15 +5,15 @@ Configuration for Fitch Proof Checker
 This module contains configuration constants, settings, and styling information
 for the Fitch Proof Checker application.
 
-Author: [Your Name]
-Date: [Current Date]
-Version: 1.0
+Author: Thomas Ewender
+Date: 2026-03-28
+Version: 0.1
 """
 
 # Application Configuration
-APP_NAME = "Fitch Rule Inference Checker"
-APP_VERSION = "1.0"
-APP_AUTHOR = "[Your Name]"
+APP_NAME = "Fitch Proof Checker"
+APP_VERSION = "0.1"
+APP_AUTHOR = "Thomas Ewender"
 APP_DESCRIPTION = "A PyQt5-based application for checking Fitch-style natural deduction proofs"
 
 # Window Configuration
@@ -290,16 +290,18 @@ STYLES = {
         }}
     """,
     
+    # Match proof_statement_field typography and chrome; goal_widget still frames the row.
     'goal_field': f"""
         QLineEdit {{
-            background-color: white;
-            border: 1px solid {COLORS['goal_border']};
+            background-color: {COLORS['background']};
+            border: 1px solid {COLORS['border_light']};
             border-radius: 4px;
             padding: 6px;
-            font-size: 11px;
+            font-family: '{DEFAULT_FONT_FAMILY}', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            font-size: 12px;
         }}
         QLineEdit:focus {{
-            border: 1px solid {COLORS['goal_text']};
+            border: 1px solid {COLORS['primary']};
         }}
     """,
 

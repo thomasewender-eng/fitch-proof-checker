@@ -5,6 +5,7 @@ UI Components for Fitch Proof Checker
 This module contains reusable UI components and widgets for the Fitch Proof Checker.
 
 Classes:
+    - ClickableResultLabel: QLabel that emits clicked for per-line proof check
     - FocusTrackingLineEdit: Custom QLineEdit with focus tracking
     - ProofLineWidget: Widget for displaying a single proof line
     - SubproofWidget: Widget for displaying subproofs
@@ -15,8 +16,23 @@ Version: 1.0
 """
 
 from PyQt5.QtWidgets import QLineEdit, QWidget, QHBoxLayout, QLabel, QPushButton
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtGui import QFont
+
+
+class ClickableResultLabel(QLabel):
+    """Status indicator that runs linewise check when clicked."""
+
+    clicked = pyqtSignal()
+
+    def __init__(self, text="", parent=None):
+        super().__init__(text, parent)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.clicked.emit()
+        super().mouseReleaseEvent(event)
 
 
 class FocusTrackingLineEdit(QLineEdit):

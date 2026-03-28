@@ -8,7 +8,7 @@ from predicate_parser import PredicateParser
 from predicate_registry import predicate_registry
 from proof_structure import Proof, ProofLine, Subproof
 from proof_validation_service import ProofValidationService
-from ui_components import FocusTrackingLineEdit
+from ui_components import ClickableResultLabel, FocusTrackingLineEdit
 from ui_styles import (
     TRANSPARENT_STYLE,
     line_label_style,
@@ -20,7 +20,7 @@ import math
 import json
 
 """
-Fitch Rule Inference Checker
+Fitch Proof Checker
 ============================
 
 Author: Thomas Ewender
@@ -85,7 +85,7 @@ class MainWindow(QMainWindow):
         self.initUI()
 
     def initUI(self):
-        self.setWindowTitle(config.APP_NAME)
+        self.setWindowTitle(config.APP_NAME + " (v" + config.APP_VERSION + ")" )
         self.setGeometry(
             config.WINDOW_X,
             config.WINDOW_Y,
@@ -246,7 +246,8 @@ class MainWindow(QMainWindow):
         goal_layout.addWidget(goal_label)
         goal_layout.addWidget(self._create_fitch_vertical_bar())
 
-        self.goal_field = QLineEdit()
+        self.goal_field = FocusTrackingLineEdit(focus_callback=self.on_field_focus)
+        self.goal_field.setFocusPolicy(Qt.StrongFocus)
         self.goal_field.setPlaceholderText("Enter the goal statement to prove")
         self.goal_field.setStyleSheet(config.STYLES["goal_field"])
         self.goal_field.setMinimumHeight(config.PROOF_ROW_HEIGHT)
@@ -262,10 +263,11 @@ class MainWindow(QMainWindow):
         goal_layout.addWidget(self.goal_justification_field)
 
         goal_symbol, goal_style = result_visual(PENDING_STATE)
-        self.goal_result_label = QLabel(goal_symbol)
+        self.goal_result_label = ClickableResultLabel(goal_symbol)
         self.goal_result_label.setFixedSize(*config.RESULT_LABEL_SIZE)
         self.goal_result_label.setAlignment(Qt.Alignment(0x0004))
         self.goal_result_label.setStyleSheet(goal_style)
+        self.goal_result_label.clicked.connect(self.evaluate_goal_only)
         goal_layout.addWidget(self.goal_result_label)
 
         goal_clear_spacer = QWidget()
@@ -344,9 +346,9 @@ class MainWindow(QMainWindow):
 
         # Common Fitch rules
         fitch_rules = [
-            "∧I", "∧E", "∨I", "∨E", "→I", "→E", 
-            "¬I", "¬E", "⊥I", "⊥E", "∀I", "∀E", 
-            "∃I", "∃E", "=I", "=E", "R (Reit)"
+            "∧I", "∧E", "∨I", "∨E", "→I", "→E",
+            "¬I", "¬E", "⊥I", "⊥E", "∀I", "∀E",
+            "∃I", "∃E", "=I", "=E", "R",
         ]
 
         # Create buttons in a 3-column grid
@@ -355,6 +357,22 @@ class MainWindow(QMainWindow):
             col = i % 3
             button = QPushButton(rule)
             button.setStyleSheet(config.STYLES["rule_button"])
+            if rule == "R":
+                button.setToolTip("Reiteration — repeat an earlier sentence, e.g. R1")
+            if rule == "∧I":
+                button.setToolTip("Conjunction introduction — conclusion is A ∧ B; cite both lines, e.g. ∧I1,2")
+            if rule == "∧E":
+                button.setToolTip("Conjunction elimination — from A ∧ B infer one conjunct; cite the conjunction, e.g. ∧E1")
+            if rule == "∨I":
+                button.setToolTip("Disjunction introduction")
+            if rule == "=I":
+                button.setToolTip("Equality introduction")
+            if rule == "=E":
+                button.setToolTip(
+                    "Equality elimination — substitute one side of the second identity "
+                    "for the other in the first sentence (predicate or identity, e.g. "
+                    "a=b and b=c gives a=c); cite first line then identity, e.g. =E1,2"
+                )
             button.clicked.connect(lambda checked, r=rule: self.insert_rule(r))
             rules_grid.addWidget(button, row, col)
 
@@ -478,10 +496,13 @@ class MainWindow(QMainWindow):
             
             # Create result label (status indicator) before remove button to align with goal row
             result_symbol, result_style = result_visual(PENDING_STATE)
-            result_label = QLabel(result_symbol)
+            result_label = ClickableResultLabel(result_symbol)
             result_label.setFixedSize(*config.RESULT_LABEL_SIZE)
             result_label.setAlignment(Qt.Alignment(0x0004))
             result_label.setStyleSheet(result_style)
+            result_label.clicked.connect(
+                lambda f=field: self._evaluate_line_for_statement_field(f)
+            )
             row_layout.addWidget(result_label)
             
             # Create clear button for this field
@@ -573,10 +594,13 @@ class MainWindow(QMainWindow):
             
             # Create result label (status indicator) before remove button to align with goal row
             result_symbol, result_style = result_visual(PENDING_STATE)
-            result_label = QLabel(result_symbol)
+            result_label = ClickableResultLabel(result_symbol)
             result_label.setFixedSize(*config.RESULT_LABEL_SIZE)
             result_label.setAlignment(Qt.Alignment(0x0004))
             result_label.setStyleSheet(result_style)
+            result_label.clicked.connect(
+                lambda f=field: self._evaluate_line_for_statement_field(f)
+            )
             row_layout.addWidget(result_label)
             
             # Create clear button for this field
@@ -1098,10 +1122,13 @@ class MainWindow(QMainWindow):
             
             # Create result label (status indicator) before remove button to align with goal row
             result_symbol, result_style = result_visual(PENDING_STATE)
-            result_label = QLabel(result_symbol)
+            result_label = ClickableResultLabel(result_symbol)
             result_label.setFixedSize(*config.RESULT_LABEL_SIZE)
             result_label.setAlignment(Qt.Alignment(0x0004))
             result_label.setStyleSheet(result_style)
+            result_label.clicked.connect(
+                lambda f=field: self._evaluate_line_for_statement_field(f)
+            )
             row_layout.addWidget(result_label)
             
             # Create clear button for this field
@@ -1346,10 +1373,13 @@ class MainWindow(QMainWindow):
         result_label = None
         if proof_line.line_type != "premise":
             result_symbol, result_style = result_visual(PENDING_STATE)
-            result_label = QLabel(result_symbol)
+            result_label = ClickableResultLabel(result_symbol)
             result_label.setFixedSize(*config.RESULT_LABEL_SIZE)
             result_label.setAlignment(Qt.Alignment(0x0004))
             result_label.setStyleSheet(result_style)
+            result_label.clicked.connect(
+                lambda _=False, pl=proof_line: self.evaluate_single_proof_line(pl)
+            )
             row_layout.addWidget(result_label)
         
         # Create clear button
@@ -1558,15 +1588,69 @@ class MainWindow(QMainWindow):
         else:
             self.set_result_state(label, PENDING_STATE)
 
+    def _invalid_justification_style(self):
+        return (
+            config.STYLES["justification_field"]
+            + "\nQLineEdit { border: 2px solid #c62828; }\n"
+        )
+
+    def _apply_rule_field_feedback(self, justification_field, feedback):
+        if not justification_field:
+            return
+        default_style = config.STYLES["justification_field"]
+        justification_field.setToolTip("")
+        justification_field.setStyleSheet(default_style)
+        if feedback.state in (INVALID_STATE, ERROR_STATE) and feedback.message:
+            justification_field.setToolTip(feedback.message)
+            justification_field.setStyleSheet(self._invalid_justification_style())
+
+    def _proof_line_for_statement_field(self, field):
+        for line, ui in self.line_ui_map.items():
+            if ui.get("field") is field:
+                return line
+        return None
+
+    def _evaluate_line_for_statement_field(self, field):
+        self.sync_proof_with_ui()
+        pl = self._proof_line_for_statement_field(field)
+        if pl is None and field in self.edit_fields:
+            idx = self.edit_fields.index(field)
+            if 0 <= idx < len(self.proof.lines):
+                pl = self.proof.lines[idx]
+        if pl is not None and pl.line_type != "premise":
+            self.evaluate_single_proof_line(pl)
+
+    def evaluate_single_proof_line(self, proof_line):
+        self.sync_proof_with_ui()
+        feedback = self.validation_service.validate_line(self.proof, proof_line)
+        line_ui = self._get_line_ui(proof_line)
+        rl = line_ui.get("result_label")
+        if rl:
+            self.set_result_state(rl, feedback.state)
+        self._apply_rule_field_feedback(line_ui.get("justification_field"), feedback)
+
+    def evaluate_goal_only(self):
+        self.sync_proof_with_ui()
+        goal_input = self.goal_field.text().strip() if hasattr(self, "goal_field") else ""
+        goal_justification = (
+            self.goal_justification_field.text().strip()
+            if hasattr(self, "goal_justification_field")
+            else ""
+        )
+        feedback = self.validation_service.validate_goal(
+            self.proof, goal_input, goal_justification
+        )
+        if hasattr(self, "goal_result_label"):
+            self.set_result_state(self.goal_result_label, feedback.state)
+        if hasattr(self, "goal_justification_field"):
+            self._apply_rule_field_feedback(self.goal_justification_field, feedback)
+
     def check_proof(self):
         """Check the Fitch proof for validity using the new proof structure"""
         # First, sync the proof structure with the UI
         self.sync_proof_with_ui()
         default_just_style = config.STYLES["justification_field"]
-        invalid_just_style = (
-            default_just_style
-            + "\nQLineEdit { border: 2px solid #c62828; }\n"
-        )
+        invalid_just_style = self._invalid_justification_style()
         for line in self.proof.lines:
             line_ui = self._get_line_ui(line)
             jf = line_ui.get('justification_field')
@@ -1595,18 +1679,16 @@ class MainWindow(QMainWindow):
                     self.set_result_state(result_label, feedback.state)
             jf = line_ui.get('justification_field')
             feedback = validation_summary.line_results.get(line.line_number)
-            if jf and feedback and feedback.state in (INVALID_STATE, ERROR_STATE) and feedback.message:
-                jf.setToolTip(feedback.message)
-                jf.setStyleSheet(invalid_just_style)
+            if jf and feedback:
+                self._apply_rule_field_feedback(jf, feedback)
         
         # Check the goal line
         if hasattr(self, 'goal_result_label'):
             self.set_result_state(self.goal_result_label, validation_summary.goal_result.state)
         if hasattr(self, 'goal_justification_field'):
-            gr = validation_summary.goal_result
-            if gr.state in (INVALID_STATE, ERROR_STATE) and gr.message:
-                self.goal_justification_field.setToolTip(gr.message)
-                self.goal_justification_field.setStyleSheet(invalid_just_style)
+            self._apply_rule_field_feedback(
+                self.goal_justification_field, validation_summary.goal_result
+            )
 
         premise_incomplete = any(
             not (p.statement or '').strip() for p in self.proof.premises
@@ -1671,24 +1753,37 @@ class MainWindow(QMainWindow):
 
     def insert_operator(self, operator):
         """Insert logical operator into the focused text field"""
-        # Try to use the last focused edit field, otherwise find the focused one
+        # last_focused_field is required: clicking the palette moves focus to the button
         field = self.last_focused_field
         if field is None:
             for edit_field in self.edit_fields:
                 if edit_field.hasFocus():
                     field = edit_field
                     break
+        if field is None:
+            for pf in self.premise_fields:
+                if pf.hasFocus():
+                    field = pf
+                    break
+        if field is None and hasattr(self, "goal_field") and self.goal_field.hasFocus():
+            field = self.goal_field
         self.insert_text(operator, field)
 
     def insert_predicate(self, predicate):
         """Insert predicate into the focused text field"""
-        # Try to use the last focused edit field, otherwise find the focused one
         field = self.last_focused_field
         if field is None:
             for edit_field in self.edit_fields:
                 if edit_field.hasFocus():
                     field = edit_field
                     break
+        if field is None:
+            for pf in self.premise_fields:
+                if pf.hasFocus():
+                    field = pf
+                    break
+        if field is None and hasattr(self, "goal_field") and self.goal_field.hasFocus():
+            field = self.goal_field
         self.insert_text(predicate, field)
 
     def insert_text(self, text, field=None):
@@ -1711,6 +1806,14 @@ class MainWindow(QMainWindow):
             # If still no field has focus, check if goal justification field has focus
             if field is None and hasattr(self, 'goal_justification_field') and self.goal_justification_field.hasFocus():
                 field = self.goal_justification_field
+
+            # Palette clicks steal focus; use last statement field if it is still a valid target
+            if field is None and self.last_focused_field is not None:
+                lf = self.last_focused_field
+                if lf in self.edit_fields or lf in self.premise_fields:
+                    field = lf
+                elif hasattr(self, "goal_field") and lf is self.goal_field:
+                    field = lf
             
             # If still no field has focus, use the first edit field
             if field is None and self.edit_fields:
