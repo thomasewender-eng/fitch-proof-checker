@@ -31,6 +31,9 @@ class ProofValidationService:
         if not line.statement:
             return ValidationFeedback(ERROR_STATE, "Missing statement")
 
+        if line.line_type == "subproof_start":
+            return ValidationFeedback(VALID_STATE, "Assumption line")
+
         if not line.justification:
             return ValidationFeedback(ERROR_STATE, "Missing justification")
 

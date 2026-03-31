@@ -137,6 +137,15 @@ class Proof:
     
     def start_subproof(self, statement, justification, insert_after=None):
         """Start a new subproof"""
+        parent_start = (
+            self.current_subproof.start_line.line_number
+            if self.current_subproof and self.current_subproof.start_line
+            else None
+        )
+        print(
+            f"[Subproof] start_subproof called "
+            f"(parent_start={parent_start}, insert_after={insert_after})"
+        )
         # Create the subproof start line
         line = ProofLine(self.next_line_number, statement, justification, "subproof_start")
         
@@ -166,19 +175,44 @@ class Proof:
         
         # Renumber lines to ensure correct sequential numbering
         self.renumber_lines()
+        print(
+            f"[Subproof] opened subproof at line {line.line_number} "
+            f"(parent_start={parent_start})"
+        )
         
         return line, subproof
     
     def end_current_subproof(self):
         """End the current subproof"""
         if self.current_subproof:
+            closing_start = (
+                self.current_subproof.start_line.line_number
+                if self.current_subproof.start_line
+                else None
+            )
             self.current_subproof.end_line = self.lines[-1] if self.lines else None
+            closing_end = (
+                self.current_subproof.end_line.line_number
+                if self.current_subproof.end_line
+                else None
+            )
             self.current_subproof = self.current_subproof.parent_subproof
+            next_current = (
+                self.current_subproof.start_line.line_number
+                if self.current_subproof and self.current_subproof.start_line
+                else None
+            )
+            print(
+                f"[Subproof] closed subproof start={closing_start}, end={closing_end}, "
+                f"next_current_start={next_current}"
+            )
     
     def delete_subproof(self, subproof):
         """Delete a subproof and all its contents"""
         if not subproof:
             return
+        start_ln = subproof.start_line.line_number if subproof.start_line else None
+        print(f"[Subproof] delete_subproof start={start_ln}")
         
         # Get all lines in the subproof (including nested subproofs)
         subproof_lines = self.get_lines_in_subproof(subproof)
@@ -193,6 +227,13 @@ class Proof:
                 self.lines.remove(line)
             if line in self.premises:
                 self.premises.remove(line)
+            # Keep subproof internals consistent after deletion.
+            if getattr(line, "parent_subproof", None) and line in line.parent_subproof.lines:
+                line.parent_subproof.lines.remove(line)
+            if line.line_type == "subproof_start" and getattr(line, "subproof", None):
+                child_sp = line.subproof
+                if child_sp in self.subproofs:
+                    self.subproofs.remove(child_sp)
         
         # Remove the subproof from the subproofs list
         if subproof in self.subproofs:
@@ -204,6 +245,10 @@ class Proof:
         
         # Renumber lines
         self.renumber_lines()
+        print(
+            f"[Subproof] delete_subproof completed start={start_ln}, "
+            f"deleted_lines={len(subproof_lines)}"
+        )
         
         return subproof_lines
     
@@ -308,17 +353,92 @@ class Proof:
         
         return start_line, end_line
 
+    def _parse_disjunction_elimination_citations(self, justification: str):
+        """
+        Parse ∨E / OR Elim citations.
+
+        Accepted forms (examples):
+          - ∨E 1,2-3,4-5
+          - |E 1, 2-3, 4-5
+          - OR Elim, 1, 2-3, 4-5
+          - ∨ Elim: 1, 2–3, 4–5
+
+        Returns:
+          - list[int] in shape [disjunction_line, s1, e1, s2, e2, ...]
+          - None if the text is not a recognized ∨E justification.
+        """
+        text = (justification or "").strip()
+        if not text:
+            return None
+
+        lowered = text.lower()
+        prefixes = [
+            "or elimination",
+            "or elim",
+            "∨ elimination",
+            "∨ elim",
+            "∨e",
+            "|e",
+        ]
+        matched_prefix = None
+        for prefix in prefixes:
+            if lowered.startswith(prefix):
+                matched_prefix = text[: len(prefix)]
+                break
+        if matched_prefix is None:
+            return None
+
+        tail = text[len(matched_prefix) :].strip()
+        if tail.startswith(":") or tail.startswith(","):
+            tail = tail[1:].strip()
+        if not tail:
+            return []
+
+        # Split mainly on commas; if no commas were provided, fall back to whitespace.
+        parts = [p.strip() for p in re.split(r"\s*,\s*", tail) if p.strip()]
+        if len(parts) <= 1:
+            parts = [p.strip() for p in re.split(r"\s+", tail) if p.strip()]
+
+        if not parts:
+            return []
+
+        try:
+            disjunction_line = int(parts[0])
+        except ValueError:
+            return []
+
+        refs = [disjunction_line]
+        for token in parts[1:]:
+            normalized = token.replace("–", "-").replace("—", "-")
+            m = re.match(r"^(\d+)\s*-\s*(\d+)$", normalized)
+            if m:
+                refs.extend([int(m.group(1)), int(m.group(2))])
+                continue
+            # Allow a single line token, interpreted as a one-line range.
+            if normalized.isdigit():
+                n = int(normalized)
+                refs.extend([n, n])
+                continue
+            return []
+        return refs
+
     def parse_justification(self, justification):
         """Parse a justification into a rule token and referenced line numbers."""
         justification = justification.strip()
         if not justification:
             return "", []
 
+        # ∨E needs range-aware parsing, so parse it first.
+        disj_elim_refs = self._parse_disjunction_elimination_citations(justification)
+        if disj_elim_refs is not None:
+            return "∨E", disj_elim_refs
+
         rules = [
             "Reiter", "Reit", "R",
             "∧E", "&E", "^E",
             "∧I", "&I", "^I",
             "∨I", "|I",
+            "∨E", "|E",
             "→E", "->E", "→I", "->I",
             "=E",
             "=I",
@@ -352,6 +472,10 @@ class Proof:
         if not line.statement:
             return False, "Missing statement"
 
+        if line.line_type == "subproof_start":
+            # Subproof assumptions are accepted without a rule citation.
+            return True, "Assumption line"
+
         if not line.justification:
             return False, "Missing justification"
 
@@ -384,6 +508,23 @@ class Proof:
             return self.validate_disjunction_introduction(
                 line_number,
                 referenced_lines[0],
+            )
+
+        if rule in ["∨E", "|E"]:
+            if len(referenced_lines) < 5 or len(referenced_lines) % 2 == 0:
+                return False, (
+                    "∨E requires a disjunction line and at least two subproof ranges "
+                    "(e.g. ∨E 1,2-3,4-5)"
+                )
+            disjunction_line_number = referenced_lines[0]
+            subproof_ranges = [
+                (referenced_lines[i], referenced_lines[i + 1])
+                for i in range(1, len(referenced_lines), 2)
+            ]
+            return self.validate_disjunction_elimination(
+                line_number,
+                disjunction_line_number,
+                subproof_ranges,
             )
 
         if rule in ["∧E", "&E", "^E"]:
@@ -693,6 +834,10 @@ class Proof:
             return False, "First cited line must come before the conclusion"
         if identity_line.line_number >= conclusion_line.line_number:
             return False, "Second cited line must come before the conclusion"
+        if not self._line_is_available_here(formula_line, conclusion_line):
+            return False, "First cited line is not available here (subproof scope)"
+        if not self._line_is_available_here(identity_line, conclusion_line):
+            return False, "Second cited line is not available here (subproof scope)"
 
         return self._check_equality_elimination_statements(
             formula_line.statement,
@@ -760,6 +905,22 @@ class Proof:
         
         if not all([conclusion_line, premise1_line, premise2_line]):
             return False, "One or more lines not found"
+        if premise1_line.line_number >= conclusion_line.line_number:
+            return False, "Premise 1 must come before the conclusion"
+        if premise2_line.line_number >= conclusion_line.line_number:
+            return False, "Premise 2 must come before the conclusion"
+        if not self._line_is_available_here(premise1_line, conclusion_line):
+            return False, "Premise 1 is not available here (subproof scope)"
+        if not self._line_is_available_here(premise2_line, conclusion_line):
+            return False, "Premise 2 is not available here (subproof scope)"
+        if premise1_line.line_number >= conclusion_line.line_number:
+            return False, "Premise 1 must come before the conclusion"
+        if premise2_line.line_number >= conclusion_line.line_number:
+            return False, "Premise 2 must come before the conclusion"
+        if not self._line_is_available_here(premise1_line, conclusion_line):
+            return False, "Premise 1 is not available here (subproof scope)"
+        if not self._line_is_available_here(premise2_line, conclusion_line):
+            return False, "Premise 2 is not available here (subproof scope)"
         
         # Check if premise1 is an implication A → B (or A -> B)
         if not self._statement_contains_implication_arrow(premise1_line.statement):
@@ -822,6 +983,10 @@ class Proof:
 
         if premise_line.line_number >= conclusion_line.line_number:
             return False, "Referenced line must come before the conclusion"
+        if not self._line_is_available_here(premise_line, conclusion_line):
+            return False, "Referenced line is not available here (subproof scope)"
+        if not self._line_is_available_here(premise_line, conclusion_line):
+            return False, "Referenced line is not available here (subproof scope)"
 
         left_conjunct, right_conjunct = self._split_top_level_conjunction(
             premise_line.statement
@@ -870,6 +1035,152 @@ class Proof:
             f"'{stmt.strip()}'"
         )
 
+    def _split_top_level_disjuncts(self, statement: str):
+        """Flatten a top-level disjunction chain into disjunct statements."""
+        s = self._strip_outer_grouping((statement or "").strip())
+        if not s:
+            return []
+        left, right = self._split_top_level_disjunction(s)
+        if left is None or right is None:
+            return [s]
+        return self._split_top_level_disjuncts(left) + self._split_top_level_disjuncts(
+            right
+        )
+
+    def _subproof_by_start_line(self, start_line_number: int):
+        """Find subproof whose start line number matches exactly."""
+        line = self.get_line_by_number(start_line_number)
+        if not line:
+            return None
+        if line.line_type == "subproof_start" and getattr(line, "subproof", None):
+            return line.subproof
+        return None
+
+    def _subproof_bounds(self, subproof):
+        """
+        Return (start, end) line numbers for a subproof.
+
+        Unlike get_subproof_range(), this computes end as the last line belonging to
+        the subproof tree (including nested lines), which matches user-entered ranges
+        like 2-3 where 2 is the assumption and 3 is the derived S.
+        """
+        if not subproof or not subproof.start_line:
+            return None, None
+        start = subproof.start_line.line_number
+        lines = self.get_lines_in_subproof(subproof)
+        if not lines:
+            return start, start
+        end = max(line.line_number for line in lines)
+        return start, end
+
+    def _validate_disjunction_elimination_core(
+        self,
+        conclusion_statement: str,
+        disjunction_line,
+        subproof_ranges,
+        conclusion_line_number=None,
+    ):
+        """
+        Core ∨E check shared by line and goal validation.
+
+        Rule shape:
+          disjunction_line: P1 ∨ ... ∨ Pn
+          subproof i: starts with Pi and ends with S
+          therefore: S
+        """
+        if not disjunction_line:
+            return False, "Referenced disjunction line not found"
+
+        disj_stmt = (disjunction_line.statement or "").strip()
+        disjuncts = self._split_top_level_disjuncts(disj_stmt)
+        if len(disjuncts) < 2:
+            return False, "Referenced line is not a disjunction"
+
+        if len(subproof_ranges) != len(disjuncts):
+            return False, (
+                f"∨E needs one subproof for each disjunct "
+                f"(got {len(subproof_ranges)} ranges, need {len(disjuncts)})"
+            )
+
+        conc = (conclusion_statement or "").strip()
+        if not conc:
+            return False, "Missing conclusion statement"
+
+        used_disjunct_indices = set()
+        for start_line_number, end_line_number in subproof_ranges:
+            subproof = self._subproof_by_start_line(start_line_number)
+            if subproof is None:
+                return (
+                    False,
+                    f"Line {start_line_number} is not a subproof start line",
+                )
+
+            actual_start, actual_end = self._subproof_bounds(subproof)
+            if actual_start != start_line_number or actual_end != end_line_number:
+                return (
+                    False,
+                    f"Cited range {start_line_number}-{end_line_number} does not match "
+                    f"the subproof range {actual_start}-{actual_end}",
+                )
+
+            if conclusion_line_number is not None and end_line_number >= conclusion_line_number:
+                return False, "Each cited subproof must end before the conclusion line"
+
+            assumption_stmt = (subproof.start_line.statement or "").strip()
+            if not assumption_stmt:
+                return (
+                    False,
+                    f"Subproof {start_line_number}-{end_line_number} has no assumption statement",
+                )
+
+            subproof_end_line = self.get_line_by_number(end_line_number)
+            if not subproof_end_line:
+                return False, f"Subproof end line {end_line_number} not found"
+            if not self._statements_equivalent(subproof_end_line.statement, conc):
+                return (
+                    False,
+                    f"Subproof {start_line_number}-{end_line_number} does not end with '{conc}'",
+                )
+
+            matched_idx = None
+            for idx, disjunct in enumerate(disjuncts):
+                if idx in used_disjunct_indices:
+                    continue
+                if self._statements_equivalent(assumption_stmt, disjunct):
+                    matched_idx = idx
+                    break
+            if matched_idx is None:
+                return (
+                    False,
+                    f"Subproof assumption '{assumption_stmt}' is not a remaining disjunct of "
+                    f"'{disj_stmt}'",
+                )
+            used_disjunct_indices.add(matched_idx)
+
+        return True, "∨E rule correctly applied"
+
+    def validate_disjunction_elimination(
+        self, conclusion_line_number, disjunction_line_number, subproof_ranges
+    ):
+        """Validate ∨E from a disjunction and one subproof per disjunct."""
+        conclusion_line = self.get_line_by_number(conclusion_line_number)
+        disjunction_line = self.get_line_by_number(disjunction_line_number)
+        if not all([conclusion_line, disjunction_line]):
+            return False, "One or more lines not found"
+
+        if disjunction_line.line_number >= conclusion_line.line_number:
+            return False, "Disjunction line must come before the conclusion line"
+
+        if not self._reiteration_scope_ok(disjunction_line, conclusion_line):
+            return False, "That disjunction line is not available here (subproof scope)"
+
+        return self._validate_disjunction_elimination_core(
+            conclusion_line.statement,
+            disjunction_line,
+            subproof_ranges,
+            conclusion_line_number=conclusion_line_number,
+        )
+
     def _innermost_subproof_housing_line(self, line):
         """Subproof that most tightly contains this line (hypothesis row counts as inside that subproof)."""
         if line.line_type == "subproof_start" and getattr(line, "subproof", None):
@@ -898,6 +1209,14 @@ class Proof:
             return False
         return self._subproof_is_nested_within(dt, ds)
 
+    def _line_is_available_here(self, source_line, conclusion_line):
+        """General scope check for citing a line at another proof line."""
+        return self._reiteration_scope_ok(source_line, conclusion_line)
+
+    def _line_is_available_on_goal(self, source_line):
+        """Only outer-proof lines are available at the goal row."""
+        return self._innermost_subproof_housing_line(source_line) is None
+
     def validate_reiteration(self, conclusion_line_number, source_line_number):
         """R / Reit: conclusion repeats an earlier available line."""
         conclusion_line = self.get_line_by_number(conclusion_line_number)
@@ -917,7 +1236,7 @@ class Proof:
                 f"('{source_line.statement.strip()}')"
             )
 
-        if not self._reiteration_scope_ok(source_line, conclusion_line):
+        if not self._line_is_available_here(source_line, conclusion_line):
             return False, "That line is not available here (subproof scope)"
 
         return True, "R rule correctly applied"
@@ -962,6 +1281,10 @@ class Proof:
         identity_line = self.get_line_by_number(identity_line_number)
         if not all([formula_line, identity_line]):
             return False, "One or more referenced lines not found"
+        if not self._line_is_available_on_goal(formula_line):
+            return False, "First cited line is not available on the goal row (subproof scope)"
+        if not self._line_is_available_on_goal(identity_line):
+            return False, "Second cited line is not available on the goal row (subproof scope)"
 
         return self._check_equality_elimination_statements(
             formula_line.statement,
@@ -981,7 +1304,7 @@ class Proof:
                 f"('{source_line.statement.strip()}')"
             )
 
-        if self._innermost_subproof_housing_line(source_line) is not None:
+        if not self._line_is_available_on_goal(source_line):
             return False, "Cannot reiterate from inside a subproof to the goal"
 
         return True, "R rule correctly applied"
@@ -1023,6 +1346,23 @@ class Proof:
                 goal_statement, referenced_lines[0]
             )
 
+        if rule in ["∨E", "|E"]:
+            if len(referenced_lines) < 5 or len(referenced_lines) % 2 == 0:
+                return False, (
+                    "∨E requires a disjunction line and at least two subproof ranges "
+                    "(e.g. ∨E 1,2-3,4-5)."
+                )
+            disjunction_line_number = referenced_lines[0]
+            subproof_ranges = [
+                (referenced_lines[i], referenced_lines[i + 1])
+                for i in range(1, len(referenced_lines), 2)
+            ]
+            return self.validate_disjunction_elimination_for_goal(
+                goal_statement,
+                disjunction_line_number,
+                subproof_ranges,
+            )
+
         if rule in ["∧E", "&E", "^E"]:
             if len(referenced_lines) != 1:
                 return False, "∧E requires exactly one referenced line (e.g. ∧E1)."
@@ -1056,6 +1396,8 @@ class Proof:
         premise_line = self.get_line_by_number(premise_line_number)
         if not premise_line:
             return False, "Referenced line not found"
+        if not self._line_is_available_on_goal(premise_line):
+            return False, "Referenced line is not available on the goal row (subproof scope)"
 
         left_conjunct, right_conjunct = self._split_top_level_conjunction(
             premise_line.statement
@@ -1080,6 +1422,10 @@ class Proof:
         premise2_line = self.get_line_by_number(premise2_line_number)
         if not all([premise1_line, premise2_line]):
             return False, "One or more referenced lines not found"
+        if not self._line_is_available_on_goal(premise1_line):
+            return False, "First referenced line is not available on the goal row (subproof scope)"
+        if not self._line_is_available_on_goal(premise2_line):
+            return False, "Second referenced line is not available on the goal row (subproof scope)"
 
         g = goal_statement.strip()
         if "∧" not in g and "&" not in g and "^" not in g:
@@ -1109,6 +1455,8 @@ class Proof:
         premise_line = self.get_line_by_number(premise_line_number)
         if not premise_line:
             return False, "Referenced line not found"
+        if not self._line_is_available_on_goal(premise_line):
+            return False, "Referenced line is not available on the goal row (subproof scope)"
 
         g = (goal_statement or "").strip()
         if "∨" not in g and "|" not in g:
@@ -1128,12 +1476,30 @@ class Proof:
             f"Referenced line '{prem}' is not the left or right disjunct of '{g}'"
         )
 
+    def validate_disjunction_elimination_for_goal(
+        self, goal_statement, disjunction_line_number, subproof_ranges
+    ):
+        """∨E where the conclusion is the goal text."""
+        disjunction_line = self.get_line_by_number(disjunction_line_number)
+        if not disjunction_line:
+            return False, "Referenced disjunction line not found"
+        return self._validate_disjunction_elimination_core(
+            goal_statement,
+            disjunction_line,
+            subproof_ranges,
+            conclusion_line_number=None,
+        )
+
     def validate_implication_elimination_for_goal(self, goal_statement, premise1_line_number, premise2_line_number):
         """→E where the conclusion is the goal text."""
         premise1_line = self.get_line_by_number(premise1_line_number)
         premise2_line = self.get_line_by_number(premise2_line_number)
         if not all([premise1_line, premise2_line]):
             return False, "One or more referenced lines not found"
+        if not self._line_is_available_on_goal(premise1_line):
+            return False, "First referenced line is not available on the goal row (subproof scope)"
+        if not self._line_is_available_on_goal(premise2_line):
+            return False, "Second referenced line is not available on the goal row (subproof scope)"
 
         p1_stmt = premise1_line.statement
         if not self._statement_contains_implication_arrow(p1_stmt):

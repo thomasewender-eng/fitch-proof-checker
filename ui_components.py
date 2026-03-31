@@ -98,9 +98,9 @@ class ProofLineWidget(QWidget):
             self.statement_field.setPlaceholderText(f"Line {self.line_number}: Enter statement")
         layout.addWidget(self.statement_field)
         
-        # Justification field (only for non-premise lines)
+        # Justification field (only for inferred lines; subproof assumptions need none)
         self.justification_field = None
-        if self.line_type != "premise":
+        if self.line_type == "inferred":
             self.justification_field = FocusTrackingLineEdit()
             self.justification_field.setFixedWidth(80)
             self.justification_field.setPlaceholderText("Rule")
@@ -135,9 +135,9 @@ class ProofLineWidget(QWidget):
         """)
         layout.addWidget(self.clear_button)
         
-        # Result label (only for non-premise lines)
+        # Result label (only for inferred lines; assumptions are always valid)
         self.result_label = None
-        if self.line_type != "premise":
+        if self.line_type == "inferred":
             self.result_label = QLabel("⏳")
             self.result_label.setFixedSize(25, 25)
             self.result_label.setAlignment(Qt.Alignment(0x0004))

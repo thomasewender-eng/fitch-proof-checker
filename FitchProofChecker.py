@@ -365,6 +365,11 @@ class MainWindow(QMainWindow):
                 button.setToolTip("Conjunction elimination — from A ∧ B infer one conjunct; cite the conjunction, e.g. ∧E1")
             if rule == "∨I":
                 button.setToolTip("Disjunction introduction")
+            if rule == "∨E":
+                button.setToolTip(
+                    "Disjunction elimination — cite the disjunction, then one subproof "
+                    "range per disjunct, e.g. ∨E 1,2-3,4-5 (or OR Elim, 1, 2-3, 4-5)"
+                )
             if rule == "=I":
                 button.setToolTip("Equality introduction")
             if rule == "=E":
@@ -668,6 +673,7 @@ class MainWindow(QMainWindow):
 
     def add_subproof_at_focus(self):
         """Add a new subproof after the currently focused field"""
+        print("[Subproof/UI] Button pressed: New subproof (⊢)")
         focused_index = self.get_focused_field_index()
         if focused_index is not None:
             # Add after the focused field
@@ -678,6 +684,7 @@ class MainWindow(QMainWindow):
 
     def add_subproof_new(self, insert_after_line=None):
         """Add a new subproof using the proof structure"""
+        print(f"[Subproof/UI] add_subproof_new(insert_after_line={insert_after_line})")
         if len(self.proof.lines) < self.max_fields:
             # Create the subproof
             line, subproof = self.proof.start_subproof("", "", insert_after_line)
@@ -700,6 +707,7 @@ class MainWindow(QMainWindow):
 
     def add_subproof_line_at_focus(self):
         """Add a new line in subproof after the currently focused field"""
+        print("[Subproof/UI] Button pressed: Add line in subproof (+)")
         focused_index = self.get_focused_field_index()
         if focused_index is not None:
             # Add after the focused field
@@ -710,6 +718,10 @@ class MainWindow(QMainWindow):
 
     def add_subproof_line_new(self, insert_after_line=None):
         """Add a new line within the current subproof using the proof structure"""
+        print(
+            f"[Subproof/UI] add_subproof_line_new(insert_after_line={insert_after_line}, "
+            f"has_current_subproof={self.proof.current_subproof is not None})"
+        )
         if len(self.proof.lines) < self.max_fields and self.proof.current_subproof:
             # Create the proof line (it will automatically be added to current subproof)
             line = self.proof.add_line("", "", insert_after_line)
@@ -1057,6 +1069,7 @@ class MainWindow(QMainWindow):
 
     def finish_subproof_add_line(self):
         """Finish current subproof and add a line at the upper level"""
+        print("[Subproof/UI] Button pressed: Finish subproof, add line (⊣+)")
         if self.proof.current_subproof:
             # End the current subproof
             self.proof.end_current_subproof()
@@ -1164,6 +1177,7 @@ class MainWindow(QMainWindow):
 
     def add_nested_subproof(self):
         """Add a new nested subproof within the current subproof"""
+        print("[Subproof/UI] Button pressed: New nested subproof (⊢)")
         if len(self.proof.lines) < self.max_fields and self.proof.current_subproof:
             # Create the nested subproof
             line, subproof = self.proof.start_subproof("", "")
@@ -1182,6 +1196,7 @@ class MainWindow(QMainWindow):
 
     def finish_subproof_start_new(self):
         """Finish current subproof and start a new subproof"""
+        print("[Subproof/UI] Button pressed: Finish subproof, start another (⊣⊢)")
         if self.proof.current_subproof:
             # End the current subproof
             self.proof.end_current_subproof()
@@ -1358,9 +1373,9 @@ class MainWindow(QMainWindow):
         field.textChanged.connect(lambda: self.convert_logical_symbols_generic(field))
         row_layout.addWidget(field, 1)
         
-        # Create justification field (only for non-premise lines)
+        # Create justification field (only for inferred lines; assumptions need no rule)
         justification_field = None
-        if proof_line.line_type != "premise":
+        if proof_line.line_type == "inferred":
             justification_field = FocusTrackingLineEdit(focus_callback=self.on_justification_focus)
             justification_field.setFixedWidth(config.JUSTIFICATION_FIELD_WIDTH)
             justification_field.setPlaceholderText("Rule")
@@ -1369,9 +1384,9 @@ class MainWindow(QMainWindow):
             justification_field.textChanged.connect(lambda: self.convert_logical_symbols_generic(justification_field))
             row_layout.addWidget(justification_field)
         
-        # Create result label before clear button on inferred lines (aligns with goal row)
+        # Create result label only for inferred lines (assumptions are always valid)
         result_label = None
-        if proof_line.line_type != "premise":
+        if proof_line.line_type == "inferred":
             result_symbol, result_style = result_visual(PENDING_STATE)
             result_label = ClickableResultLabel(result_symbol)
             result_label.setFixedSize(*config.RESULT_LABEL_SIZE)
@@ -1430,6 +1445,10 @@ class MainWindow(QMainWindow):
 
     def remove_proof_line(self, proof_line):
         """Remove a proof line and its UI elements"""
+        print(
+            f"[Subproof/UI] delete requested line={proof_line.line_number} "
+            f"type={proof_line.line_type}"
+        )
         # Check if this is a subproof start line
         if proof_line.line_type == "subproof_start" and hasattr(proof_line, 'subproof') and proof_line.subproof:
             # Get the subproof and count its lines
@@ -1453,10 +1472,15 @@ class MainWindow(QMainWindow):
             )
             
             if reply == QMessageBox.No:
+                print("[Subproof/UI] delete subproof cancelled by user")
                 return  # User cancelled
             
             # Delete the entire subproof
             deleted_lines = self.proof.delete_subproof(subproof)
+            print(
+                f"[Subproof/UI] deleted subproof start={proof_line.line_number}, "
+                f"removed_lines={[dl.line_number for dl in deleted_lines]}"
+            )
             
             # Remove UI elements for all deleted lines
             for deleted_line in deleted_lines:
@@ -1504,6 +1528,16 @@ class MainWindow(QMainWindow):
         else:
             if proof_line in self.proof.lines:
                 self.proof.lines.remove(proof_line)
+            if (
+                getattr(proof_line, "parent_subproof", None) is not None
+                and proof_line in proof_line.parent_subproof.lines
+            ):
+                proof_line.parent_subproof.lines.remove(proof_line)
+            print(
+                f"[Subproof/UI] deleted proof line={proof_line.line_number} "
+                f"parent_subproof_start="
+                f"{proof_line.parent_subproof.start_line.line_number if getattr(proof_line, 'parent_subproof', None) and proof_line.parent_subproof.start_line else None}"
+            )
         
         # Remove UI elements
         proof_line_ui = self._get_line_ui(proof_line)
@@ -1672,8 +1706,8 @@ class MainWindow(QMainWindow):
         # Check each line in the proof structure
         for line in self.proof.lines:
             line_ui = self._get_line_ui(line)
-            if 'result_label' in line_ui:
-                result_label = line_ui['result_label']
+            result_label = line_ui.get('result_label')
+            if result_label is not None:
                 feedback = validation_summary.line_results.get(line.line_number)
                 if feedback:
                     self.set_result_state(result_label, feedback.state)
@@ -1731,6 +1765,9 @@ class MainWindow(QMainWindow):
                     line.statement = line_ui['field'].text().strip()
                 if 'justification_field' in line_ui and line_ui['justification_field']:
                     line.justification = line_ui['justification_field'].text().strip()
+                elif line.line_type == "subproof_start":
+                    # Assumption rows intentionally have no rule field.
+                    line.justification = ""
 
     def insert_rule(self, rule):
         """Insert Fitch rule into the focused justification field"""
