@@ -196,6 +196,62 @@ class ProofValidator:
         return None, f"Rule '{line.justification}' is not yet implemented"
 
     @staticmethod
+    def _label_cited_line(index: int, total: int) -> str:
+        if total == 1:
+            return "Cited line"
+        names = ("First cited line", "Second cited line", "Third cited line")
+        return names[index] if index < len(names) else f"Cited line {index + 1}"
+
+    def _cited_before_inferred(self, cited_lines, inferred_line):
+        n = len(cited_lines)
+        for i, cl in enumerate(cited_lines):
+            if cl.line_number >= inferred_line.line_number:
+                return (
+                    False,
+                    f"{self._label_cited_line(i, n)} must come before the inferred sentence",
+                )
+        return True, ""
+
+    def _cited_available_here(self, cited_lines, inferred_line):
+        n = len(cited_lines)
+        for i, cl in enumerate(cited_lines):
+            if not self._line_is_available_here(cl, inferred_line):
+                return (
+                    False,
+                    f"{self._label_cited_line(i, n)} is not available here (subproof scope)",
+                )
+        return True, ""
+
+    def _cited_available_global(self, cited_lines):
+        n = len(cited_lines)
+        for i, cl in enumerate(cited_lines):
+            if not self._line_is_available_on_goal(cl):
+                return (
+                    False,
+                    f"{self._label_cited_line(i, n)} is not available here (subproof scope)",
+                )
+        return True, ""
+
+    def _cited_lines_ready(
+        self, line_numbers, anchor_line=None, *, require_scope_here: bool = True
+    ):
+        """Resolve citation line objects; enforce order/scope vs anchor_line, or global-only if anchor_line is None."""
+        lines = [self.get_line_by_number(n) for n in line_numbers]
+        if not all(lines):
+            return None, "One or more lines not found"
+        if anchor_line is None:
+            ok, msg = self._cited_available_global(lines)
+            return (lines, "") if ok else (None, msg)
+        ok, msg = self._cited_before_inferred(lines, anchor_line)
+        if not ok:
+            return None, msg
+        if require_scope_here:
+            ok, msg = self._cited_available_here(lines, anchor_line)
+            if not ok:
+                return None, msg
+        return lines, ""
+
+    @staticmethod
     def _strip_outer_grouping(statement: str) -> str:
         s = (statement or "").strip()
         while s:
@@ -386,8 +442,8 @@ class ProofValidator:
             if conc_c is None:
                 return (
                     False,
-                    "When the first cited line is an identity, the conclusion must be "
-                    "an atomic identity (e.g. a=c)",
+                    "When the first cited line is an identity, the inferred sentence "
+                    "must be an atomic identity (e.g. a=c)",
                 )
             s_form = self._strip_outer_grouping(formula_stmt.strip())
             l1, r1 = self._split_top_level_equality(s_form)
@@ -399,7 +455,7 @@ class ProofValidator:
                     return True, "=E rule correctly applied"
             return (
                 False,
-                "Conclusion is not the first identity with one side of the second "
+                "The inferred sentence is not the first identity with one side of the second "
                 "identity substituted uniformly on both terms",
             )
 
@@ -410,22 +466,22 @@ class ProofValidator:
         try:
             parsed_conc = self._predicate_parser.parse(conclusion_stmt.strip())
         except ValueError as e:
-            return False, f"Cannot parse the conclusion: {e}"
+            return False, f"Cannot parse the inferred sentence: {e}"
         for old, new in ((t1, t2), (t2, t1)):
             cand = self._substitute_term_in_parsed(parsed_form, old, new)
             if self._parsed_expressions_equal(cand, parsed_conc):
                 return True, "=E rule correctly applied"
         return (
             False,
-            "Conclusion is not the first cited formula with one side of the identity "
+            "The inferred sentence is not the first cited formula with one side of the identity "
             "substituted for the other (uniform substitution)",
         )
 
-    def _check_equality_introduction(self, statement: str, *, subject: str = "Conclusion"):
+    def _check_equality_introduction(self, statement: str):
         """=I: same term both sides of a single top-level equality."""
         left, right = self._split_top_level_equality(statement)
         if left is None or right is None:
-            return False, f"{subject} is not an equality (use a single top-level '=')"
+            return False, "Inferred sentence is not an equality (use a single top-level '=')"
         if not self._statements_equivalent(left, right):
             return (
                 False,
@@ -435,23 +491,15 @@ class ProofValidator:
         return True, "=I rule correctly applied"
 
     def _check_conjunction_introduction(
-        self,
-        conclusion_stmt: str,
-        premise1_stmt: str,
-        premise2_stmt: str,
-        *,
-        subject: str,
-        mismatch_lead: str = "Premises",
-        mismatch_negation: str = "don't",
+        self, inferred_stmt: str, premise1_stmt: str, premise2_stmt: str
     ):
-        """∧I: conclusion is A∧B; premises match the two conjuncts (order-independent)."""
-        stmt = conclusion_stmt or ""
+        """∧I: inferred formula is A∧B; cited lines match the two conjuncts (order-independent)."""
+        stmt = inferred_stmt or ""
         if "∧" not in stmt and "&" not in stmt and "^" not in stmt:
-            return False, f"{subject} is not a conjunction"
+            return False, "Inferred sentence is not a conjunction"
         left_conjunct, right_conjunct = self._split_top_level_conjunction(stmt)
         if left_conjunct is None or right_conjunct is None:
-            ctx = "goal" if subject == "Goal" else "conclusion"
-            return False, f"Invalid conjunction format in {ctx}"
+            return False, "Invalid conjunction format in inferred sentence"
         p1 = premise1_stmt.strip()
         p2 = premise2_stmt.strip()
         if (
@@ -464,44 +512,34 @@ class ProofValidator:
             return True, "∧I rule correctly applied"
         return (
             False,
-            f"{mismatch_lead} '{p1}' and '{p2}' {mismatch_negation} match conjuncts "
+            f"Cited lines '{p1}' and '{p2}' do not match conjuncts "
             f"'{left_conjunct}' and '{right_conjunct}'",
         )
 
-    def _check_conjunction_elimination(
-        self, conclusion_stmt: str, premise_stmt: str, *, subject: str
-    ):
-        """∧E: conclusion is one conjunct of cited conjunction."""
+    def _check_conjunction_elimination(self, inferred_stmt: str, premise_stmt: str):
+        """∧E: inferred formula is one conjunct of the cited conjunction."""
         left_conjunct, right_conjunct = self._split_top_level_conjunction(premise_stmt)
         if left_conjunct is None or right_conjunct is None:
-            return False, "Referenced line is not a conjunction"
-        c = (conclusion_stmt or "").strip()
+            return False, "Cited line is not a conjunction"
+        c = (inferred_stmt or "").strip()
         if self._statements_equivalent(c, left_conjunct) or self._statements_equivalent(
             c, right_conjunct
         ):
             return True, "∧E rule correctly applied"
         return (
             False,
-            f"{subject} '{c}' is not one of the conjuncts "
+            f"Inferred sentence '{c}' is not one of the conjuncts "
             f"'{left_conjunct}' or '{right_conjunct}'",
         )
 
-    def _check_disjunction_introduction(
-        self,
-        conclusion_stmt: str,
-        premise_stmt: str,
-        *,
-        subject: str,
-        bad_premise_lead: str = "Premise",
-    ):
-        """∨I: premise matches one disjunct of conclusion disjunction."""
-        stmt = conclusion_stmt or ""
+    def _check_disjunction_introduction(self, inferred_stmt: str, premise_stmt: str):
+        """∨I: cited line matches one disjunct of the inferred disjunction."""
+        stmt = inferred_stmt or ""
         if "∨" not in stmt and "|" not in stmt:
-            return False, f"{subject} is not a disjunction"
+            return False, "Inferred sentence is not a disjunction"
         left_d, right_d = self._split_top_level_disjunction(stmt)
         if left_d is None or right_d is None:
-            ctx = "goal" if subject == "Goal" else "conclusion"
-            return False, f"Invalid disjunction format in {ctx}"
+            return False, "Invalid disjunction format in inferred sentence"
         prem = premise_stmt.strip()
         if self._statements_equivalent(prem, left_d) or self._statements_equivalent(
             prem, right_d
@@ -509,72 +547,56 @@ class ProofValidator:
             return True, "∨I rule correctly applied"
         return (
             False,
-            f"{bad_premise_lead} '{prem}' is not the left or right disjunct of '{stmt.strip()}'",
+            f"Cited line '{prem}' is not the left or right disjunct of '{stmt.strip()}'",
         )
 
     def _check_implication_elimination(
-        self,
-        conclusion_stmt: str,
-        premise1_stmt: str,
-        premise2_stmt: str,
-        *,
-        p1_label: str,
-        p2_label: str,
-        conclusion_label: str,
-        invalid_impl_in: str = "premise 1",
-        p2_quote_in_antecedent_error: bool = True,
+        self, inferred_stmt: str, premise1_stmt: str, premise2_stmt: str
     ):
-        """→E: premise1 is A→B, premise2 is A, conclusion is B."""
+        """→E: first cite is A→B, second cite is A, inferred formula is B."""
         if not self._statement_contains_implication_arrow(premise1_stmt):
-            return False, f"{p1_label} is not an implication"
+            return False, "First cited line is not an implication"
         antecedent, consequent = self._split_top_level_implication(premise1_stmt)
         if antecedent is None or consequent is None:
-            return False, f"Invalid implication format in {invalid_impl_in}"
+            return False, "Invalid implication format in first cited line"
+        p2 = premise2_stmt.strip()
         if not self._statements_equivalent(premise2_stmt, antecedent):
-            if p2_quote_in_antecedent_error:
-                msg = (
-                    f"{p2_label} '{premise2_stmt.strip()}' is not the antecedent '{antecedent}'"
-                )
-            else:
-                msg = f"{p2_label} is not the antecedent '{antecedent}'"
-            return False, msg
-        if not self._statements_equivalent(conclusion_stmt, consequent):
-            if conclusion_label == "Goal":
-                return False, f"Goal is not the consequent '{consequent}'"
             return (
                 False,
-                f"Conclusion '{(conclusion_stmt or '').strip()}' is not the consequent '{consequent}'",
+                f"Second cited line '{p2}' is not the antecedent '{antecedent}'",
+            )
+        if not self._statements_equivalent(inferred_stmt, consequent):
+            inf = (inferred_stmt or "").strip()
+            return (
+                False,
+                f"Inferred sentence '{inf}' is not the consequent '{consequent}'",
             )
         return True, "→E rule correctly applied"
 
     def validate_equality_elimination(
         self, conclusion_line_number, formula_line_number, identity_line_number
     ):
-        conclusion_line = self.get_line_by_number(conclusion_line_number)
-        formula_line = self.get_line_by_number(formula_line_number)
-        identity_line = self.get_line_by_number(identity_line_number)
-        if not all([conclusion_line, formula_line, identity_line]):
+        inferred_line = self.get_line_by_number(conclusion_line_number)
+        if not inferred_line:
             return False, "One or more lines not found"
-        if formula_line.line_number >= conclusion_line.line_number:
-            return False, "First cited line must come before the conclusion"
-        if identity_line.line_number >= conclusion_line.line_number:
-            return False, "Second cited line must come before the conclusion"
-        if not self._line_is_available_here(formula_line, conclusion_line):
-            return False, "First cited line is not available here (subproof scope)"
-        if not self._line_is_available_here(identity_line, conclusion_line):
-            return False, "Second cited line is not available here (subproof scope)"
+        cites, err = self._cited_lines_ready(
+            [formula_line_number, identity_line_number], inferred_line
+        )
+        if cites is None:
+            return False, err
+        formula_line, identity_line = cites
         return self._check_equality_elimination_statements(
-            formula_line.statement, identity_line.statement, conclusion_line.statement
+            formula_line.statement, identity_line.statement, inferred_line.statement
         )
 
     def validate_implication_introduction(self, conclusion_line_number):
-        conclusion_line = self.get_line_by_number(conclusion_line_number)
-        if not conclusion_line:
-            return False, "Conclusion line not found"
-        if not conclusion_line.statement or not self._statement_contains_implication_arrow(
-            conclusion_line.statement
+        inferred_line = self.get_line_by_number(conclusion_line_number)
+        if not inferred_line:
+            return False, "Inferred line not found"
+        if not inferred_line.statement or not self._statement_contains_implication_arrow(
+            inferred_line.statement
         ):
-            return False, "Conclusion is not an implication"
+            return False, "Inferred sentence is not an implication"
 
         all_lines = self.get_all_lines()
         conclusion_index = None
@@ -583,7 +605,7 @@ class ProofValidator:
                 conclusion_index = i
                 break
         if conclusion_index is None or conclusion_index == 0:
-            return False, "No subproof found before conclusion"
+            return False, "No subproof found before the inferred sentence"
 
         previous_line = all_lines[conclusion_index - 1]
         subproof = self.get_subproof_for_line(previous_line.line_number)
@@ -594,7 +616,7 @@ class ProofValidator:
         if not subproof_lines:
             return False, "Subproof has no lines"
 
-        antecedent, consequent = self._split_top_level_implication(conclusion_line.statement)
+        antecedent, consequent = self._split_top_level_implication(inferred_line.statement)
         if antecedent is None or consequent is None:
             return False, "Invalid implication format"
         first_line = subproof_lines[0]
@@ -608,65 +630,59 @@ class ProofValidator:
     def validate_implication_elimination(
         self, conclusion_line_number, premise1_line_number, premise2_line_number
     ):
-        conclusion_line = self.get_line_by_number(conclusion_line_number)
-        premise1_line = self.get_line_by_number(premise1_line_number)
-        premise2_line = self.get_line_by_number(premise2_line_number)
-        if not all([conclusion_line, premise1_line, premise2_line]):
+        inferred_line = self.get_line_by_number(conclusion_line_number)
+        if not inferred_line:
             return False, "One or more lines not found"
-        if premise1_line.line_number >= conclusion_line.line_number:
-            return False, "Premise 1 must come before the conclusion"
-        if premise2_line.line_number >= conclusion_line.line_number:
-            return False, "Premise 2 must come before the conclusion"
-        if not self._line_is_available_here(premise1_line, conclusion_line):
-            return False, "Premise 1 is not available here (subproof scope)"
-        if not self._line_is_available_here(premise2_line, conclusion_line):
-            return False, "Premise 2 is not available here (subproof scope)"
+        cites, err = self._cited_lines_ready(
+            [premise1_line_number, premise2_line_number], inferred_line
+        )
+        if cites is None:
+            return False, err
+        premise1_line, premise2_line = cites
         return self._check_implication_elimination(
-            conclusion_line.statement,
+            inferred_line.statement,
             premise1_line.statement,
             premise2_line.statement,
-            p1_label="Premise 1",
-            p2_label="Premise 2",
-            conclusion_label="Conclusion",
         )
 
     def validate_conjunction_introduction(
         self, conclusion_line_number, premise1_line_number, premise2_line_number
     ):
-        conclusion_line = self.get_line_by_number(conclusion_line_number)
+        inferred_line = self.get_line_by_number(conclusion_line_number)
         premise1_line = self.get_line_by_number(premise1_line_number)
         premise2_line = self.get_line_by_number(premise2_line_number)
-        if not all([conclusion_line, premise1_line, premise2_line]):
+        if not all([inferred_line, premise1_line, premise2_line]):
             return False, "One or more lines not found"
         return self._check_conjunction_introduction(
-            conclusion_line.statement,
+            inferred_line.statement,
             premise1_line.statement,
             premise2_line.statement,
-            subject="Conclusion",
         )
 
     def validate_conjunction_elimination(self, conclusion_line_number, premise_line_number):
-        conclusion_line = self.get_line_by_number(conclusion_line_number)
-        premise_line = self.get_line_by_number(premise_line_number)
-        if not all([conclusion_line, premise_line]):
+        inferred_line = self.get_line_by_number(conclusion_line_number)
+        if not inferred_line:
             return False, "One or more lines not found"
-        if premise_line.line_number >= conclusion_line.line_number:
-            return False, "Referenced line must come before the conclusion"
-        if not self._line_is_available_here(premise_line, conclusion_line):
-            return False, "Referenced line is not available here (subproof scope)"
+        cites, err = self._cited_lines_ready([premise_line_number], inferred_line)
+        if cites is None:
+            return False, err
+        (premise_line,) = cites
         return self._check_conjunction_elimination(
-            conclusion_line.statement, premise_line.statement, subject="Conclusion"
+            inferred_line.statement, premise_line.statement
         )
 
     def validate_disjunction_introduction(self, conclusion_line_number, premise_line_number):
-        conclusion_line = self.get_line_by_number(conclusion_line_number)
-        premise_line = self.get_line_by_number(premise_line_number)
-        if not all([conclusion_line, premise_line]):
+        inferred_line = self.get_line_by_number(conclusion_line_number)
+        if not inferred_line:
             return False, "One or more lines not found"
-        if premise_line.line_number >= conclusion_line.line_number:
-            return False, "Referenced line must come before the conclusion"
+        cites, err = self._cited_lines_ready(
+            [premise_line_number], inferred_line, require_scope_here=False
+        )
+        if cites is None:
+            return False, err
+        (premise_line,) = cites
         return self._check_disjunction_introduction(
-            conclusion_line.statement, premise_line.statement, subject="Conclusion"
+            inferred_line.statement, premise_line.statement
         )
 
     def _split_top_level_disjuncts(self, statement: str):
@@ -702,11 +718,11 @@ class ProofValidator:
         self, conclusion_statement: str, disjunction_line, subproof_ranges, conclusion_line_number=None
     ):
         if not disjunction_line:
-            return False, "Referenced disjunction line not found"
+            return False, "Cited disjunction line not found"
         disj_stmt = (disjunction_line.statement or "").strip()
         disjuncts = self._split_top_level_disjuncts(disj_stmt)
         if len(disjuncts) < 2:
-            return False, "Referenced line is not a disjunction"
+            return False, "Cited line is not a disjunction"
         if len(subproof_ranges) != len(disjuncts):
             return (
                 False,
@@ -714,7 +730,7 @@ class ProofValidator:
             )
         conc = (conclusion_statement or "").strip()
         if not conc:
-            return False, "Missing conclusion statement"
+            return False, "Missing inferred sentence"
         used_disjunct_indices = set()
         for start_line_number, end_line_number in subproof_ranges:
             subproof = self._subproof_by_start_line(start_line_number)
@@ -727,7 +743,7 @@ class ProofValidator:
                     f"Cited range {start_line_number}-{end_line_number} does not match the subproof range {actual_start}-{actual_end}",
                 )
             if conclusion_line_number is not None and end_line_number >= conclusion_line_number:
-                return False, "Each cited subproof must end before the conclusion line"
+                return False, "Each cited subproof must end before this line"
             assumption_stmt = (subproof.start_line.statement or "").strip()
             if not assumption_stmt:
                 return (
@@ -765,7 +781,10 @@ class ProofValidator:
         if not all([conclusion_line, disjunction_line]):
             return False, "One or more lines not found"
         if disjunction_line.line_number >= conclusion_line.line_number:
-            return False, "Disjunction line must come before the conclusion line"
+            return (
+                False,
+                "Disjunction line must come before the inferred sentence",
+            )
         if not self._reiteration_scope_ok(disjunction_line, conclusion_line):
             return False, "That disjunction line is not available here (subproof scope)"
         return self._validate_disjunction_elimination_core(
@@ -809,40 +828,42 @@ class ProofValidator:
         if not all([conclusion_line, source_line]):
             return False, "One or more lines not found"
         if source_line.line_number >= conclusion_line.line_number:
-            return False, "Referenced line must come before this line"
+            return (
+                False,
+                "Cited line must come before the inferred sentence",
+            )
         if not self._statements_equivalent(
             conclusion_line.statement, source_line.statement
         ):
             return (
                 False,
-                f"Sentence does not match line {source_line_number} ('{source_line.statement.strip()}')",
+                f"Inferred sentence does not match line {source_line_number} "
+                f"('{source_line.statement.strip()}')",
             )
         if not self._line_is_available_here(source_line, conclusion_line):
-            return False, "That line is not available here (subproof scope)"
+            return False, "Cited line is not available here (subproof scope)"
         return True, "R rule correctly applied"
 
     def validate_equality_introduction(self, conclusion_line_number):
-        conclusion_line = self.get_line_by_number(conclusion_line_number)
-        if not conclusion_line:
+        inferred_line = self.get_line_by_number(conclusion_line_number)
+        if not inferred_line:
             return False, "Line not found"
-        return self._check_equality_introduction(
-            conclusion_line.statement, subject="Conclusion"
-        )
+        return self._check_equality_introduction(inferred_line.statement)
 
     def validate_equality_introduction_for_goal(self, goal_statement: str):
-        return self._check_equality_introduction(goal_statement, subject="Goal")
+        return self._check_equality_introduction(goal_statement)
 
     def validate_equality_elimination_for_goal(
         self, goal_statement: str, formula_line_number: int, identity_line_number: int
     ):
         formula_line = self.get_line_by_number(formula_line_number)
         identity_line = self.get_line_by_number(identity_line_number)
-        if not all([formula_line, identity_line]):
-            return False, "One or more referenced lines not found"
-        if not self._line_is_available_on_goal(formula_line):
-            return False, "First cited line is not available on the goal row (subproof scope)"
-        if not self._line_is_available_on_goal(identity_line):
-            return False, "Second cited line is not available on the goal row (subproof scope)"
+        cites, err = self._cited_lines_ready(
+            [formula_line_number, identity_line_number], anchor_line=None
+        )
+        if cites is None:
+            return False, err
+        formula_line, identity_line = cites
         return self._check_equality_elimination_statements(
             formula_line.statement, identity_line.statement, goal_statement
         )
@@ -850,43 +871,47 @@ class ProofValidator:
     def validate_reiteration_for_goal(self, goal_statement, source_line_number):
         source_line = self.get_line_by_number(source_line_number)
         if not source_line:
-            return False, "Referenced line not found"
+            return False, "Cited line not found"
         if not self._statements_equivalent(goal_statement, source_line.statement):
             return (
                 False,
-                f"Goal does not match line {source_line_number} ('{source_line.statement.strip()}')",
+                f"Inferred sentence does not match line {source_line_number} "
+                f"('{source_line.statement.strip()}')",
             )
         if not self._line_is_available_on_goal(source_line):
-            return False, "Cannot reiterate from inside a subproof to the goal"
+            return False, "Cited line is not available here (subproof scope)"
         return True, "R rule correctly applied"
 
     def validate_goal_derivation(self, goal_statement: str, goal_justification: str):
         goal_statement = (goal_statement or "").strip()
         goal_justification = (goal_justification or "").strip()
         if not goal_statement:
-            return False, "Enter a goal sentence."
+            return False, "Enter an inferred sentence."
         if not goal_justification:
-            return False, "Enter a rule for the goal (e.g. ∧E1)."
+            return False, "Enter a justification (e.g. ∧E1)."
         rule, referenced_lines = self.parse_justification(goal_justification)
         if not rule:
             return False, f"Unrecognized rule: '{goal_justification}'"
         if rule in ["→I", "->I"]:
-            return False, "→I is not validated on the goal row; close the subproof on an inferred line instead."
+            return (
+                False,
+                "→I is not used on the last row; close the subproof on an inferred line instead.",
+            )
         if rule in ["→E", "->E"]:
             if len(referenced_lines) != 2:
-                return False, "→E requires exactly two referenced lines (e.g. →E1,2)."
+                return False, "→E requires exactly two cited lines (e.g. →E1,2)."
             return self.validate_implication_elimination_for_goal(
                 goal_statement, referenced_lines[0], referenced_lines[1]
             )
         if rule in ["∧I", "&I", "^I"]:
             if len(referenced_lines) != 2:
-                return False, "∧I requires exactly two referenced lines (e.g. ∧I1,2)."
+                return False, "∧I requires exactly two cited lines (e.g. ∧I1,2)."
             return self.validate_conjunction_introduction_for_goal(
                 goal_statement, referenced_lines[0], referenced_lines[1]
             )
         if rule in ["∨I", "|I"]:
             if len(referenced_lines) != 1:
-                return False, "∨I requires exactly one referenced line (e.g. ∨I1)."
+                return False, "∨I requires exactly one cited line (e.g. ∨I1)."
             return self.validate_disjunction_introduction_for_goal(
                 goal_statement, referenced_lines[0]
             )
@@ -906,13 +931,13 @@ class ProofValidator:
             )
         if rule in ["∧E", "&E", "^E"]:
             if len(referenced_lines) != 1:
-                return False, "∧E requires exactly one referenced line (e.g. ∧E1)."
+                return False, "∧E requires exactly one cited line (e.g. ∧E1)."
             return self.validate_conjunction_elimination_for_goal(
                 goal_statement, referenced_lines[0]
             )
         if rule in ["R", "Reit", "Reiter"]:
             if len(referenced_lines) != 1:
-                return False, "R requires exactly one referenced line (e.g. R1)."
+                return False, "R requires exactly one cited line (e.g. R1)."
             return self.validate_reiteration_for_goal(goal_statement, referenced_lines[0])
         if rule == "=E":
             if len(referenced_lines) != 2:
@@ -927,46 +952,35 @@ class ProofValidator:
         return False, f"Rule '{goal_justification}' is not yet implemented"
 
     def validate_conjunction_elimination_for_goal(self, goal_statement, premise_line_number):
-        premise_line = self.get_line_by_number(premise_line_number)
-        if not premise_line:
-            return False, "Referenced line not found"
-        if not self._line_is_available_on_goal(premise_line):
-            return False, "Referenced line is not available on the goal row (subproof scope)"
-        return self._check_conjunction_elimination(
-            goal_statement, premise_line.statement, subject="Goal"
-        )
+        cites, err = self._cited_lines_ready([premise_line_number], anchor_line=None)
+        if cites is None:
+            return False, err
+        (premise_line,) = cites
+        return self._check_conjunction_elimination(goal_statement, premise_line.statement)
 
     def validate_conjunction_introduction_for_goal(
         self, goal_statement, premise1_line_number, premise2_line_number
     ):
-        premise1_line = self.get_line_by_number(premise1_line_number)
-        premise2_line = self.get_line_by_number(premise2_line_number)
-        if not all([premise1_line, premise2_line]):
-            return False, "One or more referenced lines not found"
-        if not self._line_is_available_on_goal(premise1_line):
-            return False, "First referenced line is not available on the goal row (subproof scope)"
-        if not self._line_is_available_on_goal(premise2_line):
-            return False, "Second referenced line is not available on the goal row (subproof scope)"
+        cites, err = self._cited_lines_ready(
+            [premise1_line_number, premise2_line_number], anchor_line=None
+        )
+        if cites is None:
+            return False, err
+        premise1_line, premise2_line = cites
         return self._check_conjunction_introduction(
             goal_statement,
             premise1_line.statement,
             premise2_line.statement,
-            subject="Goal",
-            mismatch_lead="Referenced lines",
-            mismatch_negation="do not",
         )
 
     def validate_disjunction_introduction_for_goal(self, goal_statement, premise_line_number):
-        premise_line = self.get_line_by_number(premise_line_number)
-        if not premise_line:
-            return False, "Referenced line not found"
-        if not self._line_is_available_on_goal(premise_line):
-            return False, "Referenced line is not available on the goal row (subproof scope)"
+        cites, err = self._cited_lines_ready([premise_line_number], anchor_line=None)
+        if cites is None:
+            return False, err
+        (premise_line,) = cites
         return self._check_disjunction_introduction(
             goal_statement,
             premise_line.statement,
-            subject="Goal",
-            bad_premise_lead="Referenced line",
         )
 
     def validate_disjunction_elimination_for_goal(
@@ -974,7 +988,7 @@ class ProofValidator:
     ):
         disjunction_line = self.get_line_by_number(disjunction_line_number)
         if not disjunction_line:
-            return False, "Referenced disjunction line not found"
+            return False, "Cited disjunction line not found"
         return self._validate_disjunction_elimination_core(
             goal_statement, disjunction_line, subproof_ranges, conclusion_line_number=None
         )
@@ -982,21 +996,14 @@ class ProofValidator:
     def validate_implication_elimination_for_goal(
         self, goal_statement, premise1_line_number, premise2_line_number
     ):
-        premise1_line = self.get_line_by_number(premise1_line_number)
-        premise2_line = self.get_line_by_number(premise2_line_number)
-        if not all([premise1_line, premise2_line]):
-            return False, "One or more referenced lines not found"
-        if not self._line_is_available_on_goal(premise1_line):
-            return False, "First referenced line is not available on the goal row (subproof scope)"
-        if not self._line_is_available_on_goal(premise2_line):
-            return False, "Second referenced line is not available on the goal row (subproof scope)"
+        cites, err = self._cited_lines_ready(
+            [premise1_line_number, premise2_line_number], anchor_line=None
+        )
+        if cites is None:
+            return False, err
+        premise1_line, premise2_line = cites
         return self._check_implication_elimination(
             goal_statement,
             premise1_line.statement,
             premise2_line.statement,
-            p1_label="First referenced line",
-            p2_label="Second reference",
-            conclusion_label="Goal",
-            invalid_impl_in="first reference",
-            p2_quote_in_antecedent_error=False,
         )
