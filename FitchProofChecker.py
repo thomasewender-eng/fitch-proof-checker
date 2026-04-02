@@ -6,7 +6,7 @@ import PyQt5.QtCore as QtCore
 import config
 from predicate_parser import PredicateParser
 from predicate_registry import predicate_registry
-from proof_structure import Proof, ProofLine, Subproof
+from proof_model import Proof, ProofLine, Subproof
 from proof_validation_service import ProofValidationService
 from ui_components import ClickableResultLabel, FocusTrackingLineEdit
 from ui_styles import (

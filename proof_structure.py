@@ -1,3 +1,14 @@
+"""Compatibility layer for old imports.
+
+New modules:
+- `proof_model.py` for Proof/line/subproof organization
+- `proof_validation.py` for rule parsing and validation
+"""
+
+from proof_model import Proof, ProofLine, Subproof
+from proof_validation import ProofValidator
+
+__all__ = ["Proof", "ProofLine", "Subproof", "ProofValidator"]
 """
 Proof Structure Classes for Fitch-Style Natural Deduction
 ========================================================

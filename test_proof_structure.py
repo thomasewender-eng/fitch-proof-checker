@@ -11,7 +11,7 @@ Author: [Your Name]
 Date: [Current Date]
 """
 
-from proof_structure import Proof, ProofLine, Subproof
+from proof_model import Proof, ProofLine, Subproof
 import json
 
 def test_basic_proof_creation():
