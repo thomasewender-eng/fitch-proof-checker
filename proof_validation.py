@@ -204,6 +204,7 @@ class ProofValidator:
             "¬E",
             "~E",
             "⊥I",
+            "⊥E",
             "=E",
             "=I",
         ]
@@ -309,6 +310,12 @@ class ProofValidator:
                 return False, "⊥I requires exactly two cited lines (e.g. ⊥I1,2)"
             return self.validate_contradiction_introduction(
                 line_number, referenced_lines[0], referenced_lines[1]
+            )
+        if rule == "⊥E":
+            if len(referenced_lines) != 1:
+                return False, "⊥E requires exactly one cited line (e.g. ⊥E1)"
+            return self.validate_contradiction_elimination(
+                line_number, referenced_lines[0]
             )
         if rule in ["R", "Reit", "Reiter"]:
             if len(referenced_lines) != 1:
@@ -839,6 +846,14 @@ class ProofValidator:
             )
         return True, "⊥I rule correctly applied"
 
+    def _check_contradiction_elimination(self, inferred_stmt: str, premise_stmt: str):
+        """⊥E: from ⊥ infer any sentence (ex falso quodlibet)."""
+        if not self._statement_is_contradiction_symbol(premise_stmt):
+            return False, "Cited line must be ⊥ (contradiction)"
+        if not (inferred_stmt or "").strip():
+            return False, "Missing inferred sentence"
+        return True, "⊥E rule correctly applied"
+
     def validate_contradiction_introduction(
         self, conclusion_line_number, premise1_line_number, premise2_line_number
     ):
@@ -855,6 +870,20 @@ class ProofValidator:
             inferred_line.statement,
             premise1_line.statement,
             premise2_line.statement,
+        )
+
+    def validate_contradiction_elimination(
+        self, conclusion_line_number, premise_line_number
+    ):
+        inferred_line = self.get_line_by_number(conclusion_line_number)
+        if not inferred_line:
+            return False, "One or more lines not found"
+        cites, err = self._cited_lines_ready([premise_line_number], inferred_line)
+        if cites is None:
+            return False, err
+        (premise_line,) = cites
+        return self._check_contradiction_elimination(
+            inferred_line.statement, premise_line.statement
         )
 
     def validate_negation_elimination(
@@ -1408,6 +1437,12 @@ class ProofValidator:
             return self.validate_contradiction_introduction_for_goal(
                 goal_statement, referenced_lines[0], referenced_lines[1]
             )
+        if rule == "⊥E":
+            if len(referenced_lines) != 1:
+                return False, "⊥E requires exactly one cited line (e.g. ⊥E1)."
+            return self.validate_contradiction_elimination_for_goal(
+                goal_statement, referenced_lines[0]
+            )
         if rule in ["R", "Reit", "Reiter"]:
             if len(referenced_lines) != 1:
                 return False, "R requires exactly one cited line (e.g. R1)."
@@ -1518,4 +1553,15 @@ class ProofValidator:
             goal_statement,
             premise1_line.statement,
             premise2_line.statement,
+        )
+
+    def validate_contradiction_elimination_for_goal(
+        self, goal_statement, premise_line_number
+    ):
+        cites, err = self._cited_lines_ready([premise_line_number], anchor_line=None)
+        if cites is None:
+            return False, err
+        (premise_line,) = cites
+        return self._check_contradiction_elimination(
+            goal_statement, premise_line.statement
         )

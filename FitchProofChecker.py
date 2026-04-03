@@ -406,6 +406,11 @@ class MainWindow(QMainWindow):
                 button.setToolTip(
                     "Contradiction introduction — from P and ¬P infer ⊥; cite both lines, e.g. ⊥I1,2"
                 )
+            if rule == "⊥E":
+                button.setToolTip(
+                    "Contradiction elimination (ex falso) — from ⊥ infer any sentence; "
+                    "cite the ⊥ line, e.g. ⊥E1"
+                )
             button.clicked.connect(lambda checked, r=rule: self.insert_rule(r))
             rules_grid.addWidget(button, row, col)
 
