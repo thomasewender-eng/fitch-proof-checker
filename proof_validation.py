@@ -843,16 +843,17 @@ class ProofValidator:
         subproof = self.get_subproof_for_line(previous_line.line_number)
         if not subproof:
             return False, "No subproof found ending at previous line"
+        if not subproof.start_line:
+            return False, "Subproof has no assumption line"
 
         subproof_lines = self.get_lines_in_subproof(subproof)
         if not subproof_lines:
-            return False, "Subproof has no lines"
+            return False, "Subproof has no lines after the assumption"
 
         antecedent, consequent = self._split_top_level_implication(inferred_line.statement)
         if antecedent is None or consequent is None:
             return False, "Invalid implication format"
-        first_line = subproof_lines[0]
-        if not self._statements_equivalent(first_line.statement, antecedent):
+        if not self._statements_equivalent(subproof.start_line.statement, antecedent):
             return False, f"Subproof doesn't start with antecedent '{antecedent}'"
         last_line = subproof_lines[-1]
         if not self._statements_equivalent(last_line.statement, consequent):
