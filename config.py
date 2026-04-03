@@ -23,18 +23,23 @@ WINDOW_X = 100
 WINDOW_Y = 100
 
 # UI Configuration
-MAX_FIELDS = 20
+MAX_FIELDS = 30
 DEFAULT_FONT_FAMILY = "Inter"
 DEFAULT_FONT_SIZE = 9
 # Shared font size for section headers (Premises, Fitch Rules, File Operations, etc.)
 SECTION_HEADER_FONT_SIZE = 12
 # Vertical gap between inferred-line action buttons and the goal row
 GOAL_SECTION_TOP_SPACING = 20
+# Minimum visible height for the scroll region that lists inferred proof lines
+INFERRED_SECTION_SCROLL_MIN_HEIGHT = 140
 
 # Button Sizes
 BUTTON_SIZE_SMALL = (30, 30)
 BUTTON_SIZE_MEDIUM = (35, 35)
 BUTTON_SIZE_LARGE = (40, 40)
+# Thin gap between inferred rows; + uses opacity (never hide) so layout does not jump
+INFERRED_BETWEEN_STRIP_HEIGHT = 12
+INFERRED_BETWEEN_PLUS_SIZE = (10, 10)
 
 # Field Sizes
 LINE_LABEL_SIZE = (40, 32)
@@ -214,6 +219,23 @@ STYLES = {
             border-radius: 20px;
             font-weight: bold;
             font-size: 20px;
+        }}
+        QPushButton:hover {{
+            background-color: {COLORS['primary_hover']};
+        }}
+    """,
+
+    'add_button_inferred_between': f"""
+        QPushButton {{
+            background-color: {COLORS['primary']};
+            color: {COLORS['text_light']};
+            border: none;
+            border-radius: 5px;
+            font-weight: bold;
+            font-size: 9px;
+            padding: 0px;
+            min-width: 10px;
+            min-height: 10px;
         }}
         QPushButton:hover {{
             background-color: {COLORS['primary_hover']};

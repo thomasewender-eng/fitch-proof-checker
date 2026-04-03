@@ -1,5 +1,21 @@
 import sys
-from PyQt5.QtWidgets import QApplication, QMainWindow, QWidget, QPushButton, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QLineEdit, QFileDialog, QMessageBox
+from PyQt5.QtWidgets import (
+    QApplication,
+    QMainWindow,
+    QWidget,
+    QPushButton,
+    QVBoxLayout,
+    QHBoxLayout,
+    QGridLayout,
+    QLabel,
+    QLineEdit,
+    QFileDialog,
+    QMessageBox,
+    QGraphicsOpacityEffect,
+    QScrollArea,
+    QFrame,
+    QSizePolicy,
+)
 from PyQt5.QtGui import QPainter, QColor, QBrush, QFont, QPen
 from PyQt5.QtCore import Qt, QRect, QPoint
 import PyQt5.QtCore as QtCore
@@ -42,6 +58,52 @@ License: MIT
 """
 
 
+def bump_line_numbers_in_justification_text(text: str, threshold: int) -> str:
+    """Increment every integer strictly greater than threshold (for citations after a line insert)."""
+
+    def repl(m):
+        n = int(m.group(0))
+        return str(n + 1) if n > threshold else m.group(0)
+
+    return re.sub(r"\d+", repl, text or "")
+
+
+class InferredBetweenStrip(QWidget):
+    """Thin hover zone between two inferred rows; shows '+' to insert a line in between."""
+
+    def __init__(self, main_window, after_index: int):
+        super().__init__()
+        self._main_window = main_window
+        self._after_index = after_index
+        self.setFixedHeight(config.INFERRED_BETWEEN_STRIP_HEIGHT)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self._btn = QPushButton("+")
+        self._btn.setFixedSize(*config.INFERRED_BETWEEN_PLUS_SIZE)
+        self._btn.setStyleSheet(config.STYLES["add_button_inferred_between"])
+        self._btn.setToolTip("Insert inferred sentence here")
+        self._btn_opacity = QGraphicsOpacityEffect(self._btn)
+        self._btn.setGraphicsEffect(self._btn_opacity)
+        self._btn_opacity.setOpacity(0.0)
+        self._btn.setEnabled(False)
+        self._btn.clicked.connect(
+            lambda: self._main_window.insert_inferred_line_between(self._after_index)
+        )
+        lay.addStretch()
+        lay.addWidget(self._btn)
+        lay.addStretch()
+
+    def enterEvent(self, event):
+        self._btn_opacity.setOpacity(1.0)
+        self._btn.setEnabled(True)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._btn_opacity.setOpacity(0.0)
+        self._btn.setEnabled(False)
+        super().leaveEvent(event)
+
 
 class FitchProofChecker(QWidget):
     def __init__(self):
@@ -75,6 +137,7 @@ class MainWindow(QMainWindow):
         self.result_labels = []  # List to store all result labels
         self.premise_result_labels = []  # List to store premise result labels
         self.line_ui_map = {}  # Maps ProofLine objects to their UI widgets/layout
+        self._between_strip_widgets = []  # Hover strips between inferred rows (rebuilt by refresh)
         self.max_fields = config.MAX_FIELDS  # Increased for proof lines
         self.last_focused_field = None  # Track the last focused field
         self.last_focused_justification = None  # Track the last focused justification field
@@ -152,14 +215,28 @@ class MainWindow(QMainWindow):
         add_premise_button.clicked.connect(lambda: self.add_premise_field())
         proof_input_layout.addWidget(add_premise_button)
 
-        # Inferred sentences section
+        # Inferred sentences section (scrollable so goal / check proof / right panel stay visible)
         inferred_label = QLabel("Inferred Sentences:")
         inferred_label.setStyleSheet(config.STYLES["section_label_sm"])
         proof_input_layout.addWidget(inferred_label)
 
-        # Container for edit fields (inferred sentences)
+        self._inferred_scroll_content = QWidget()
         self.edit_fields_container = QVBoxLayout()
-        proof_input_layout.addLayout(self.edit_fields_container)
+        self._inferred_scroll_content.setLayout(self.edit_fields_container)
+        self.edit_fields_container.setContentsMargins(0, 0, 0, 0)
+        self.edit_fields_container.setSpacing(0)
+
+        self.inferred_scroll = QScrollArea()
+        self.inferred_scroll.setWidget(self._inferred_scroll_content)
+        self.inferred_scroll.setWidgetResizable(True)
+        self.inferred_scroll.setFrameShape(QFrame.NoFrame)
+        self.inferred_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.inferred_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.inferred_scroll.setMinimumHeight(config.INFERRED_SECTION_SCROLL_MIN_HEIGHT)
+        self.inferred_scroll.setSizePolicy(
+            QSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
+        )
+        proof_input_layout.addWidget(self.inferred_scroll, 1)
 
         # Create check proof button first (but don't add to layout yet)
         check_proof_button = QPushButton("Check Proof")
@@ -282,7 +359,7 @@ class MainWindow(QMainWindow):
         # Add check proof button to layout
         proof_input_layout.addWidget(check_proof_button)
 
-        proof_layout.addWidget(proof_input_widget)
+        proof_layout.addWidget(proof_input_widget, 1)
 
         # File operations section
         file_widget = QWidget()
@@ -690,14 +767,21 @@ class MainWindow(QMainWindow):
             if hasattr(self, 'add_field_button'):
                 self.update_subproof_buttons()
 
+    def get_focused_edit_field_index(self):
+        """Index in self.edit_fields for the focused inferred/premise statement field, or None."""
+        for i, field in enumerate(self.edit_fields):
+            if field.hasFocus():
+                return i
+        return None
+
     def add_edit_field_at_focus(self):
         """Add a new edit field after the currently focused field"""
-        focused_index = self.get_focused_field_index()
-        if focused_index is not None:
-            # Add after the focused field
-            self.add_edit_field_new(insert_after_line=focused_index + 1)
+        idx = self.get_focused_edit_field_index()
+        if idx is not None and idx < len(self.proof.lines):
+            self.add_edit_field_new(
+                insert_after_line=self.proof.lines[idx].line_number
+            )
         else:
-            # No field focused, add at the end
             self.add_edit_field_new()
 
     def add_edit_field_new(self, insert_after_line=None, focus_new=True):
@@ -705,35 +789,39 @@ class MainWindow(QMainWindow):
         if len(self.proof.lines) < self.max_fields:
             # Create the proof line
             line = self.proof.add_line("", "", insert_after_line)
-            
+            insert_pos = self.proof.lines.index(line)
+
             # Create UI for the line
-            ui = self.create_ui_for_proof_line(line)
-            
+            ui = self.create_ui_for_proof_line(
+                line, insert_position=insert_pos, defer_inferred_row_layout=True
+            )
+
             # Update line numbers in UI
             self.proof.renumber_lines()
             self.update_all_ui_line_numbers()
-            
+            self.refresh_inferred_section_layout()
+
             # Update button visibility
             if hasattr(self, 'add_field_button'):
                 self.update_subproof_buttons()
-            
+
             # Update tab order
             self.update_tab_order()
-            
+
+            self.update_add_button_state()
+
             if focus_new:
                 self._focus_statement_field(ui.get("field"))
-            
+
             return line
 
     def add_subproof_at_focus(self):
         """Add a new subproof after the currently focused field"""
         print("[Subproof/UI] Button pressed: New subproof (⊢)")
-        focused_index = self.get_focused_field_index()
-        if focused_index is not None:
-            # Add after the focused field
-            self.add_subproof_new(insert_after_line=focused_index + 1)
+        idx = self.get_focused_edit_field_index()
+        if idx is not None and idx < len(self.proof.lines):
+            self.add_subproof_new(insert_after_line=self.proof.lines[idx].line_number)
         else:
-            # No field focused, add at the end
             self.add_subproof_new()
 
     def add_subproof_new(self, insert_after_line=None):
@@ -742,34 +830,38 @@ class MainWindow(QMainWindow):
         if len(self.proof.lines) < self.max_fields:
             # Create the subproof
             line, subproof = self.proof.start_subproof("", "", insert_after_line)
-            
+            insert_pos = self.proof.lines.index(line)
+
             # Create UI for the subproof start line
-            ui = self.create_ui_for_proof_line(line)
-            
+            ui = self.create_ui_for_proof_line(
+                line, insert_position=insert_pos, defer_inferred_row_layout=True
+            )
+
             # Update line numbers in UI
             self.proof.renumber_lines()
             self.update_all_ui_line_numbers()
-            
+            self.refresh_inferred_section_layout()
+
             # Update button visibility
             if hasattr(self, 'add_field_button'):
                 self.update_subproof_buttons()
-            
+
             # Update tab order
             self.update_tab_order()
-            
+
             self._focus_statement_field(ui.get("field"))
-            
+
             return line, subproof
 
     def add_subproof_line_at_focus(self):
         """Add a new line in subproof after the currently focused field"""
         print("[Subproof/UI] Button pressed: Add line in subproof (+)")
-        focused_index = self.get_focused_field_index()
-        if focused_index is not None:
-            # Add after the focused field
-            self.add_subproof_line_new(insert_after_line=focused_index + 1)
+        idx = self.get_focused_edit_field_index()
+        if idx is not None and idx < len(self.proof.lines):
+            self.add_subproof_line_new(
+                insert_after_line=self.proof.lines[idx].line_number
+            )
         else:
-            # No field focused, add at the end
             self.add_subproof_line_new()
 
     def add_subproof_line_new(self, insert_after_line=None):
@@ -781,21 +873,25 @@ class MainWindow(QMainWindow):
         if len(self.proof.lines) < self.max_fields and self.proof.current_subproof:
             # Create the proof line (it will automatically be added to current subproof)
             line = self.proof.add_line("", "", insert_after_line)
-            
+            insert_pos = self.proof.lines.index(line)
+
             # Create UI for the line
-            ui = self.create_ui_for_proof_line(line)
-            
+            ui = self.create_ui_for_proof_line(
+                line, insert_position=insert_pos, defer_inferred_row_layout=True
+            )
+
             # Update line numbers in UI
             self.proof.renumber_lines()
             self.update_all_ui_line_numbers()
-            
+            self.refresh_inferred_section_layout()
+
             # Update button visibility
             if hasattr(self, 'add_field_button'):
                 self.update_subproof_buttons()
-            
+
             # Update tab order
             self.update_tab_order()
-            
+
             self._focus_statement_field(ui.get("field"))
             
             return line
@@ -1270,19 +1366,26 @@ class MainWindow(QMainWindow):
         if len(self.proof.lines) < self.max_fields and self.proof.current_subproof:
             # Create the nested subproof
             line, subproof = self.proof.start_subproof("", "")
-            
+            insert_pos = self.proof.lines.index(line)
+
             # Create UI for the subproof start line
-            ui = self.create_ui_for_proof_line(line)
-            
+            ui = self.create_ui_for_proof_line(
+                line, insert_position=insert_pos, defer_inferred_row_layout=True
+            )
+
+            self.proof.renumber_lines()
+            self.update_all_ui_line_numbers()
+            self.refresh_inferred_section_layout()
+
             # Update button visibility (only if buttons exist)
             if hasattr(self, 'add_field_button'):
                 self.update_subproof_buttons()
-            
+
             # Update tab order
             self.update_tab_order()
-            
+
             self._focus_statement_field(ui.get("field"))
-            
+
             return line, subproof
 
     def finish_subproof_start_new(self):
@@ -1456,8 +1559,10 @@ class MainWindow(QMainWindow):
         bar.setStyleSheet(config.STYLES["fitch_vertical_bar"])
         return bar
 
-    def create_ui_for_proof_line(self, proof_line, insert_position=None):
-        """Create UI elements for a proof line and add them to the layout"""
+    def create_ui_for_proof_line(
+        self, proof_line, insert_position=None, defer_inferred_row_layout=False
+    ):
+        """Create UI elements for a proof line and add them to the layout."""
         # Create horizontal layout for this line
         row_layout = QHBoxLayout()
         row_layout.setSpacing(6)
@@ -1541,21 +1646,86 @@ class MainWindow(QMainWindow):
             else:
                 self.premises_container.addLayout(row_layout)
         else:
-            self.edit_fields.append(field)
-            if justification_field:
-                self.justification_fields.append(justification_field)
-            if result_label:
-                self.result_labels.append(result_label)
-            # Add to edit fields container
             if insert_position is not None:
-                self.edit_fields_container.insertLayout(insert_position, row_layout)
+                self.edit_fields.insert(insert_position, field)
+                if justification_field:
+                    self.justification_fields.insert(insert_position, justification_field)
+                if result_label:
+                    self.result_labels.insert(insert_position, result_label)
             else:
-                self.edit_fields_container.addLayout(row_layout)
+                self.edit_fields.append(field)
+                if justification_field:
+                    self.justification_fields.append(justification_field)
+                if result_label:
+                    self.result_labels.append(result_label)
+            if not defer_inferred_row_layout:
+                if insert_position is not None:
+                    self.edit_fields_container.insertLayout(insert_position, row_layout)
+                else:
+                    self.edit_fields_container.addLayout(row_layout)
         
         # Set clear button callback
         clear_button.clicked.connect(lambda: self.remove_proof_line(proof_line))
         
         return ui_elements
+
+    def refresh_inferred_section_layout(self):
+        """Rebuild inferred-rows layout: row + strip between each pair of consecutive rows."""
+        if not hasattr(self, "edit_fields_container"):
+            return
+        self._between_strip_widgets.clear()
+        while self.edit_fields_container.count():
+            item = self.edit_fields_container.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+        for i, line in enumerate(self.proof.lines):
+            ui = self._get_line_ui(line)
+            if not ui or "row_layout" not in ui:
+                continue
+            self.edit_fields_container.addLayout(ui["row_layout"])
+            if i < len(self.proof.lines) - 1:
+                strip = InferredBetweenStrip(self, i)
+                self._between_strip_widgets.append(strip)
+                self.edit_fields_container.addWidget(strip)
+
+    def _bump_justifications_after_threshold(self, threshold: int):
+        """After inserting a line after global line number `threshold`, bump citation integers > threshold."""
+        for line in self.proof.lines:
+            ui = self._get_line_ui(line)
+            jf = ui.get("justification_field")
+            if jf and jf.text():
+                jf.setText(bump_line_numbers_in_justification_text(jf.text(), threshold))
+        if hasattr(self, "goal_justification_field") and self.goal_justification_field.text():
+            self.goal_justification_field.setText(
+                bump_line_numbers_in_justification_text(
+                    self.goal_justification_field.text(), threshold
+                )
+            )
+
+    def insert_inferred_line_between(self, after_index: int):
+        """Insert an inferred line between proof.lines[after_index] and proof.lines[after_index + 1]."""
+        if len(self.proof.lines) >= self.max_fields:
+            return
+        if after_index < 0 or after_index >= len(self.proof.lines) - 1:
+            return
+        self.sync_proof_with_ui()
+        threshold = self.proof.lines[after_index].line_number
+        self._bump_justifications_after_threshold(threshold)
+        self.sync_proof_with_ui()
+        line = self.proof.add_line("", "", insert_after=threshold)
+        insert_pos = self.proof.lines.index(line)
+        ui = self.create_ui_for_proof_line(
+            line, insert_position=insert_pos, defer_inferred_row_layout=True
+        )
+        self.proof.renumber_lines()
+        self.update_all_ui_line_numbers()
+        self.refresh_inferred_section_layout()
+        if hasattr(self, "add_field_button"):
+            self.update_subproof_buttons()
+        self.update_tab_order()
+        self.update_add_button_state()
+        self._focus_statement_field(ui.get("field"))
 
     def remove_proof_line(self, proof_line):
         """Remove a proof line and its UI elements"""
@@ -1627,13 +1797,14 @@ class MainWindow(QMainWindow):
             # Update UI
             self.proof.renumber_lines()
             self.update_all_ui_line_numbers()
-            
+            self.refresh_inferred_section_layout()
+
             # Update button visibility
             if hasattr(self, 'add_field_button'):
                 self.update_subproof_buttons()
-            
+
             return
-        
+
         # Regular line deletion (not a subproof start)
         # Remove from proof structure
         if proof_line.line_type == "premise":
@@ -1691,6 +1862,8 @@ class MainWindow(QMainWindow):
         # Renumber lines
         self.proof.renumber_lines()
         self.update_all_ui_line_numbers()
+        if proof_line.line_type != "premise":
+            self.refresh_inferred_section_layout()
 
     def update_all_ui_line_numbers(self):
         """Update all UI line numbers based on the proof structure"""
