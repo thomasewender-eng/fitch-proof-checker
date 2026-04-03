@@ -18,6 +18,7 @@ from ui_styles import (
 from validation_states import ERROR_STATE, INVALID_STATE, PENDING_STATE
 import math
 import json
+import re
 
 """
 Fitch Proof Checker
@@ -348,7 +349,7 @@ class MainWindow(QMainWindow):
         # Common Fitch rules
         fitch_rules = [
             "∧I", "∧E", "∨I", "∨E", "→I", "→E",
-            "↔I",
+            "↔I", "↔E",
             "¬I", "¬E", "⊥I", "⊥E", "∀I", "∀E",
             "∃I", "∃E", "=I", "=E", "R",
         ]
@@ -376,6 +377,11 @@ class MainWindow(QMainWindow):
                 button.setToolTip(
                     "Biconditional introduction — cite two subproof ranges, one showing "
                     "P⇒Q and the other Q⇒P, e.g. ↔I 1-4,5-6"
+                )
+            if rule == "↔E":
+                button.setToolTip(
+                    "Biconditional elimination — cite the biconditional and one side, "
+                    "infer the other side, e.g. ↔E 1,2"
                 )
             if rule == "=I":
                 button.setToolTip("Equality introduction")
@@ -413,6 +419,11 @@ class MainWindow(QMainWindow):
 
         logical_operators_label = QLabel("Logical Operators:")
         logical_operators_label.setStyleSheet(config.STYLES["section_label_md"])
+        logical_operators_label.setToolTip(
+            "Symbols for connectives, quantifiers, contradiction (⊥), and equality. "
+            "Click a button to insert, or type the ASCII shortcut in a sentence field—"
+            "shortcuts convert to symbols as you edit (see each button’s tooltip)."
+        )
         operators_layout.addWidget(logical_operators_label)
 
         logical_grid = QGridLayout()
@@ -422,15 +433,15 @@ class MainWindow(QMainWindow):
         operator_map = {'∧': '&', '∨': '|', '¬': '!', '→': '->', '↔': '<->', '∀': '@', '∃': '€', '⊥': '⊥', '=': '='}
         # Shortcuts match convert_logical_symbols_generic (typed text is replaced on change).
         operator_tooltips = {
-            '∧': "Conjunction\nShortcut: &",
-            '∨': "Disjunction\nShortcut: |",
-            '¬': "Negation\nShortcut: !",
-            '→': "Implication\nShortcut: ->",
-            '↔': "Biconditional\nShortcut: <->",
-            '∀': "Universal quantifier\nShortcut: @",
-            '∃': "Existential quantifier\nShortcut: €",
-            '⊥': "Contradiction\n(No shortcut in auto-convert — use button or paste ⊥)",
-            '=': "Equality\nShortcut: =",
+            '∧': "Conjunction (∧)\nShortcut: &",
+            '∨': "Disjunction (∨)\nShortcut: |",
+            '¬': "Negation (¬)\nShortcut: !",
+            '→': "Implication (→)\nShortcut: ->",
+            '↔': "Biconditional (↔)\nShortcut: <->",
+            '∀': "Universal quantifier (∀)\nShortcut: @",
+            '∃': "Existential quantifier (∃)\nShortcut: €",
+            '⊥': "Contradiction (⊥)\nShortcut: X (capital X)",
+            '=': "Equality (=)\nShortcut: =",
         }
         for i, operator in enumerate(logical_operators):
             row = i // 3
@@ -959,13 +970,35 @@ class MainWindow(QMainWindow):
         # No field is focused
         return None
 
+    _CONTRADICTION_X_RE = re.compile(
+        r"(?<![A-Za-z0-9_(])X(?![A-Za-z0-9_)])"
+    )
+
     def convert_logical_symbols_generic(self, edit_field):
         """Generic logical symbol converter for any edit field"""
         text = edit_field.text()
-        if '|' in text or '&' in text or '!' in text or '->' in text or '<->' in text or '@' in text or '€' in text:
+        if (
+            "|" in text
+            or "&" in text
+            or "!" in text
+            or "->" in text
+            or "<->" in text
+            or "@" in text
+            or "€" in text
+            or self._CONTRADICTION_X_RE.search(text)
+        ):
             # Temporarily disconnect the signal to prevent recursion
             edit_field.textChanged.disconnect()
-            converted_text = text.replace('<->', '↔').replace('->', '→').replace('|', '∨').replace('&', '∧').replace('!', '¬').replace('@', '∀').replace('€', '∃')
+            converted_text = (
+                text.replace("<->", "↔")
+                .replace("->", "→")
+                .replace("|", "∨")
+                .replace("&", "∧")
+                .replace("!", "¬")
+                .replace("@", "∀")
+                .replace("€", "∃")
+            )
+            converted_text = self._CONTRADICTION_X_RE.sub("⊥", converted_text)
             edit_field.setText(converted_text)
             # Reconnect the signal
             edit_field.textChanged.connect(lambda: self.convert_logical_symbols_generic(edit_field))

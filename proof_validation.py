@@ -192,6 +192,8 @@ class ProofValidator:
             "|E",
             "→E",
             "->E",
+            "↔E",
+            "<->E",
             "→I",
             "->I",
             "↔I",
@@ -255,6 +257,12 @@ class ProofValidator:
             if len(referenced_lines) != 2:
                 return False, "→E requires exactly two referenced lines"
             return self.validate_implication_elimination(
+                line_number, referenced_lines[0], referenced_lines[1]
+            )
+        if rule in ["↔E", "<->E"]:
+            if len(referenced_lines) != 2:
+                return False, "↔E requires exactly two cited lines (e.g. ↔E1,2)"
+            return self.validate_biconditional_elimination(
                 line_number, referenced_lines[0], referenced_lines[1]
             )
         if rule in ["∧I", "&I", "^I"]:
@@ -532,7 +540,8 @@ class ProofValidator:
 
     def _statement_is_contradiction_symbol(self, statement: str) -> bool:
         s = self._strip_outer_grouping((statement or "").strip())
-        return s.strip() == "⊥"
+        t = s.strip()
+        return t == "⊥" or t == "X"
 
     def _one_is_negation_of_other(self, stmt_a: str, stmt_b: str) -> bool:
         """True iff one formula is a single leading negation of the other (after grouping)."""
@@ -748,6 +757,39 @@ class ProofValidator:
         return (
             False,
             "Cited lines must be an implication and its antecedent (e.g. A→B and A)",
+        )
+
+    def _check_biconditional_elimination(
+        self, inferred_stmt: str, premise1_stmt: str, premise2_stmt: str
+    ):
+        """↔E: from A↔B and one side (A or B), infer the other side."""
+        for bicond_stmt, side_stmt in (
+            (premise1_stmt, premise2_stmt),
+            (premise2_stmt, premise1_stmt),
+        ):
+            left, right = self._split_top_level_biconditional(bicond_stmt)
+            if left is None or right is None:
+                continue
+            if self._statements_equivalent(side_stmt, left):
+                if self._statements_equivalent(inferred_stmt, right):
+                    return True, "↔E rule correctly applied"
+                inf = (inferred_stmt or "").strip()
+                return (
+                    False,
+                    f"Inferred sentence '{inf}' is not the opposite side '{right}' of the biconditional",
+                )
+            if self._statements_equivalent(side_stmt, right):
+                if self._statements_equivalent(inferred_stmt, left):
+                    return True, "↔E rule correctly applied"
+                inf = (inferred_stmt or "").strip()
+                return (
+                    False,
+                    f"Inferred sentence '{inf}' is not the opposite side '{left}' of the biconditional",
+                )
+        return (
+            False,
+            "Cited lines must include one biconditional and one line matching either side "
+            "(e.g. P↔Q with P, or P↔Q with Q)",
         )
 
     def _check_negation_elimination(self, inferred_stmt: str, premise_stmt: str):
@@ -1005,6 +1047,24 @@ class ProofValidator:
             return False, err
         premise1_line, premise2_line = cites
         return self._check_implication_elimination(
+            inferred_line.statement,
+            premise1_line.statement,
+            premise2_line.statement,
+        )
+
+    def validate_biconditional_elimination(
+        self, conclusion_line_number, premise1_line_number, premise2_line_number
+    ):
+        inferred_line = self.get_line_by_number(conclusion_line_number)
+        if not inferred_line:
+            return False, "One or more lines not found"
+        cites, err = self._cited_lines_ready(
+            [premise1_line_number, premise2_line_number], inferred_line
+        )
+        if cites is None:
+            return False, err
+        premise1_line, premise2_line = cites
+        return self._check_biconditional_elimination(
             inferred_line.statement,
             premise1_line.statement,
             premise2_line.statement,
@@ -1298,6 +1358,12 @@ class ProofValidator:
             return self.validate_implication_elimination_for_goal(
                 goal_statement, referenced_lines[0], referenced_lines[1]
             )
+        if rule in ["↔E", "<->E"]:
+            if len(referenced_lines) != 2:
+                return False, "↔E requires exactly two cited lines (e.g. ↔E1,2)."
+            return self.validate_biconditional_elimination_for_goal(
+                goal_statement, referenced_lines[0], referenced_lines[1]
+            )
         if rule in ["∧I", "&I", "^I"]:
             if len(referenced_lines) != 2:
                 return False, "∧I requires exactly two cited lines (e.g. ∧I1,2)."
@@ -1410,6 +1476,21 @@ class ProofValidator:
             return False, err
         premise1_line, premise2_line = cites
         return self._check_implication_elimination(
+            goal_statement,
+            premise1_line.statement,
+            premise2_line.statement,
+        )
+
+    def validate_biconditional_elimination_for_goal(
+        self, goal_statement, premise1_line_number, premise2_line_number
+    ):
+        cites, err = self._cited_lines_ready(
+            [premise1_line_number, premise2_line_number], anchor_line=None
+        )
+        if cites is None:
+            return False, err
+        premise1_line, premise2_line = cites
+        return self._check_biconditional_elimination(
             goal_statement,
             premise1_line.statement,
             premise2_line.statement,
