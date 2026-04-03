@@ -348,6 +348,7 @@ class MainWindow(QMainWindow):
         # Common Fitch rules
         fitch_rules = [
             "∧I", "∧E", "∨I", "∨E", "→I", "→E",
+            "↔I",
             "¬I", "¬E", "⊥I", "⊥E", "∀I", "∀E",
             "∃I", "∃E", "=I", "=E", "R",
         ]
@@ -370,6 +371,11 @@ class MainWindow(QMainWindow):
                 button.setToolTip(
                     "Disjunction elimination — cite the disjunction, then one subproof "
                     "range per disjunct, e.g. ∨E 1,2-3,4-5 (or OR Elim, 1, 2-3, 4-5)"
+                )
+            if rule == "↔I":
+                button.setToolTip(
+                    "Biconditional introduction — cite two subproof ranges, one showing "
+                    "P⇒Q and the other Q⇒P, e.g. ↔I 1-4,5-6"
                 )
             if rule == "=I":
                 button.setToolTip("Equality introduction")

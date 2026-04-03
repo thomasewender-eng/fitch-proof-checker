@@ -113,6 +113,52 @@ class ProofValidator:
                 return None
         return None
 
+    def _parse_biconditional_introduction_citations(self, justification: str):
+        """Parse ↔I 1-4,5-6 (two cited subproof ranges)."""
+        text = (justification or "").strip()
+        if not text:
+            return None
+
+        def _pair_from_tail(tail: str):
+            if not tail:
+                return None
+            if tail.startswith(":") or tail.startswith(","):
+                tail = tail[1:].strip()
+            if not tail:
+                return None
+            parts = [p.strip() for p in re.split(r"\s*,\s*", tail) if p.strip()]
+            if len(parts) != 2:
+                return None
+            refs = []
+            for token in parts:
+                normalized = token.replace("–", "-").replace("—", "-")
+                m = re.match(r"^(\d+)\s*-\s*(\d+)$", normalized)
+                if not m:
+                    return None
+                refs.extend([int(m.group(1)), int(m.group(2))])
+            return refs
+
+        for pat in (
+            r"^↔\s*Intro\s*:?\s*(.+)$",
+            r"^<->\s*Intro\s*:?\s*(.+)$",
+            r"^Bicond(?:itional)?\s*Intro\s*:?\s*(.+)$",
+            r"^Iff\s*Intro\s*:?\s*(.+)$",
+        ):
+            m = re.match(pat, text, re.IGNORECASE)
+            if m:
+                refs = _pair_from_tail(m.group(1).strip())
+                if refs:
+                    return "↔I", refs
+                return None
+
+        for prefix, rule_name in (("↔I", "↔I"), ("<->I", "<->I")):
+            if text.startswith(prefix):
+                refs = _pair_from_tail(text[len(prefix) :].strip())
+                if refs:
+                    return rule_name, refs
+                return None
+        return None
+
     def parse_justification(self, justification):
         justification = justification.strip()
         if not justification:
@@ -125,6 +171,10 @@ class ProofValidator:
         neg_intro_refs = self._parse_negation_introduction_citations(justification)
         if neg_intro_refs is not None:
             return neg_intro_refs
+
+        bicond_intro_refs = self._parse_biconditional_introduction_citations(justification)
+        if bicond_intro_refs is not None:
+            return bicond_intro_refs
 
         rules = [
             "Reiter",
@@ -144,6 +194,8 @@ class ProofValidator:
             "->E",
             "→I",
             "->I",
+            "↔I",
+            "<->I",
             "¬I",
             "~I",
             "!I",
@@ -185,6 +237,14 @@ class ProofValidator:
 
         if rule in ["→I", "->I"]:
             return self.validate_implication_introduction(line_number)
+        if rule in ["↔I", "<->I"]:
+            if len(referenced_lines) != 4:
+                return False, "↔I requires two subproof ranges (e.g. ↔I 1-4,5-6)"
+            return self.validate_biconditional_introduction(
+                line_number,
+                (referenced_lines[0], referenced_lines[1]),
+                (referenced_lines[2], referenced_lines[3]),
+            )
         if rule in ["¬I", "~I", "!I"]:
             if len(referenced_lines) != 2:
                 return False, "¬I requires a subproof range (e.g. ¬I 2-9 or ¬I 2,9)"
@@ -385,6 +445,19 @@ class ProofValidator:
         s = (statement or "").strip()
         while s:
             left, right = self._split_top_level_binary_tokens(s, implication_tokens)
+            if left is not None and right is not None:
+                return left, right
+            stripped = self._strip_outer_grouping(s)
+            if stripped == s:
+                break
+            s = stripped
+        return None, None
+
+    def _split_top_level_biconditional(self, statement):
+        bicond_tokens = ("<->", "↔")
+        s = (statement or "").strip()
+        while s:
+            left, right = self._split_top_level_binary_tokens(s, bicond_tokens)
             if left is not None and right is not None:
                 return left, right
             stripped = self._strip_outer_grouping(s)
@@ -825,6 +898,62 @@ class ProofValidator:
             formula_line.statement, identity_line.statement, inferred_line.statement
         )
 
+    def validate_biconditional_introduction(
+        self, conclusion_line_number, first_range, second_range
+    ):
+        inferred_line = self.get_line_by_number(conclusion_line_number)
+        if not inferred_line:
+            return False, "Inferred line not found"
+
+        left, right = self._split_top_level_biconditional(inferred_line.statement)
+        if left is None or right is None:
+            return False, "Inferred sentence is not a biconditional"
+
+        start1, end1 = first_range
+        start2, end2 = second_range
+        if start1 > end1 or start2 > end2:
+            return False, "Invalid subproof range (start must be <= end)"
+        if end1 >= conclusion_line_number or end2 >= conclusion_line_number:
+            return False, "Each cited subproof must end before this line"
+        if start1 == start2:
+            return False, "↔I requires two different subproofs"
+
+        sp1 = self._subproof_by_start_line(start1)
+        sp2 = self._subproof_by_start_line(start2)
+        if not sp1:
+            return False, f"Line {start1} is not a subproof assumption line"
+        if not sp2:
+            return False, f"Line {start2} is not a subproof assumption line"
+
+        actual_start1, actual_end1 = self._subproof_bounds(sp1)
+        actual_start2, actual_end2 = self._subproof_bounds(sp2)
+        if actual_start1 != start1 or actual_end1 != end1:
+            return (
+                False,
+                f"Cited range {start1}-{end1} does not match the subproof range "
+                f"{actual_start1}-{actual_end1}",
+            )
+        if actual_start2 != start2 or actual_end2 != end2:
+            return (
+                False,
+                f"Cited range {start2}-{end2} does not match the subproof range "
+                f"{actual_start2}-{actual_end2}",
+            )
+
+        forward = self._subproof_supports_implication(sp1, left, right) and self._subproof_supports_implication(
+            sp2, right, left
+        )
+        backward = self._subproof_supports_implication(sp1, right, left) and self._subproof_supports_implication(
+            sp2, left, right
+        )
+        if not (forward or backward):
+            return (
+                False,
+                f"↔I needs one cited subproof for '{left}→{right}' and the other for "
+                f"'{right}→{left}' (assumption line matches antecedent; consequent must appear in subproof)",
+            )
+        return True, "↔I rule correctly applied"
+
     def validate_implication_introduction(self, conclusion_line_number):
         inferred_line = self.get_line_by_number(conclusion_line_number)
         if not inferred_line:
@@ -960,6 +1089,15 @@ class ProofValidator:
             if self._statements_equivalent(line.statement, target_stmt):
                 return True
         return False
+
+    def _subproof_supports_implication(
+        self, subproof, antecedent: str, consequent: str
+    ) -> bool:
+        if not subproof or not subproof.start_line:
+            return False
+        if not self._statements_equivalent(subproof.start_line.statement, antecedent):
+            return False
+        return self._subproof_contains_statement(subproof, consequent)
 
     def _validate_disjunction_elimination_core(
         self, conclusion_statement: str, disjunction_line, subproof_ranges, conclusion_line_number=None
@@ -1143,6 +1281,11 @@ class ProofValidator:
             return (
                 False,
                 "→I is not used on the last row; close the subproof on an inferred line instead.",
+            )
+        if rule in ["↔I", "<->I"]:
+            return (
+                False,
+                "↔I is not used on the last row; close the cited subproofs on inferred lines instead.",
             )
         if rule in ["¬I", "~I", "!I"]:
             return (
