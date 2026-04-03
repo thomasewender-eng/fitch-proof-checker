@@ -75,6 +75,44 @@ class ProofValidator:
             return []
         return refs
 
+    def _parse_negation_introduction_citations(self, justification: str):
+        """Parse ¬I 2-9 or ¬I 2,9 (subproof from assumption line to last line)."""
+        text = (justification or "").strip()
+        if not text:
+            return None
+
+        def _range_from_tail(tail: str):
+            if not tail:
+                return None
+            if tail.startswith(":") or tail.startswith(","):
+                tail = tail[1:].strip()
+            if not tail:
+                return None
+            normalized = tail.replace("–", "-").replace("—", "-")
+            m = re.match(r"^(\d+)\s*-\s*(\d+)$", normalized)
+            if not m:
+                m = re.match(r"^(\d+)\s*,\s*(\d+)$", normalized)
+            if m:
+                return "¬I", [int(m.group(1)), int(m.group(2))]
+            return None
+
+        for pat in (
+            r"^¬\s*Intro\s*:?\s*(.+)$",
+            r"^~\s*Intro\s*:?\s*(.+)$",
+            r"^Neg\s*Intro\s*:?\s*(.+)$",
+        ):
+            m = re.match(pat, text, re.IGNORECASE)
+            if m:
+                return _range_from_tail(m.group(1).strip())
+
+        for prefix, rule_name in (("¬I", "¬I"), ("~I", "~I"), ("!I", "!I")):
+            if text.startswith(prefix):
+                got = _range_from_tail(text[len(prefix) :].strip())
+                if got:
+                    return rule_name, got[1]
+                return None
+        return None
+
     def parse_justification(self, justification):
         justification = justification.strip()
         if not justification:
@@ -83,6 +121,10 @@ class ProofValidator:
         disj_elim_refs = self._parse_disjunction_elimination_citations(justification)
         if disj_elim_refs is not None:
             return "∨E", disj_elim_refs
+
+        neg_intro_refs = self._parse_negation_introduction_citations(justification)
+        if neg_intro_refs is not None:
+            return neg_intro_refs
 
         rules = [
             "Reiter",
@@ -102,6 +144,9 @@ class ProofValidator:
             "->E",
             "→I",
             "->I",
+            "¬I",
+            "~I",
+            "!I",
             "¬E",
             "~E",
             "⊥I",
@@ -140,6 +185,12 @@ class ProofValidator:
 
         if rule in ["→I", "->I"]:
             return self.validate_implication_introduction(line_number)
+        if rule in ["¬I", "~I", "!I"]:
+            if len(referenced_lines) != 2:
+                return False, "¬I requires a subproof range (e.g. ¬I 2-9 or ¬I 2,9)"
+            return self.validate_negation_introduction(
+                line_number, referenced_lines[0], referenced_lines[1]
+            )
         if rule in ["→E", "->E"]:
             if len(referenced_lines) != 2:
                 return False, "→E requires exactly two referenced lines"
@@ -634,6 +685,28 @@ class ProofValidator:
             )
         return True, "¬E rule correctly applied"
 
+    def _check_negation_introduction(
+        self, inferred_stmt: str, assumption_stmt: str, last_subproof_stmt: str
+    ):
+        """¬I: subproof assumes φ, ends with ⊥; infer ¬φ, or if φ is ¬A infer A (or ¬¬A)."""
+        if not self._statement_is_contradiction_symbol(last_subproof_stmt):
+            return False, "Subproof must end with ⊥ (contradiction)"
+        neg_of_conclusion = self._strip_one_leading_negation(inferred_stmt)
+        if neg_of_conclusion is not None and self._statements_equivalent(
+            neg_of_conclusion, assumption_stmt
+        ):
+            return True, "¬I rule correctly applied"
+        inner_of_assumption = self._strip_one_leading_negation(assumption_stmt)
+        if inner_of_assumption is not None and self._statements_equivalent(
+            inferred_stmt, inner_of_assumption
+        ):
+            return True, "¬I rule correctly applied"
+        return (
+            False,
+            "Conclusion must negate the assumption (e.g. assume P and ⊥ gives ¬P; "
+            "assume ¬A and ⊥ may give A)",
+        )
+
     def _check_contradiction_introduction(
         self, inferred_stmt: str, premise1_stmt: str, premise2_stmt: str
     ):
@@ -677,6 +750,59 @@ class ProofValidator:
         (premise_line,) = cites
         return self._check_negation_elimination(
             inferred_line.statement, premise_line.statement
+        )
+
+    def validate_negation_introduction(
+        self, conclusion_line_number, cited_start: int, cited_end: int
+    ):
+        inferred_line = self.get_line_by_number(conclusion_line_number)
+        if not inferred_line:
+            return False, "Inferred line not found"
+        if cited_end >= conclusion_line_number:
+            return False, "Cited subproof must end before this line"
+        if cited_start >= cited_end:
+            return False, "Invalid subproof range (start must be before end)"
+
+        subproof = self._subproof_by_start_line(cited_start)
+        if not subproof:
+            return False, f"Line {cited_start} is not a subproof assumption line"
+
+        actual_start, actual_end = self._subproof_bounds(subproof)
+        if actual_start is None:
+            return False, "Could not determine subproof bounds"
+        if actual_start != cited_start or actual_end != cited_end:
+            return (
+                False,
+                f"Cited range {cited_start}-{cited_end} does not match the subproof "
+                f"range {actual_start}-{actual_end}",
+            )
+
+        all_lines = self.get_all_lines()
+        conclusion_index = None
+        for i, line in enumerate(all_lines):
+            if line.line_number == conclusion_line_number:
+                conclusion_index = i
+                break
+        if conclusion_index is None or conclusion_index == 0:
+            return False, "No line before the inferred sentence"
+
+        previous_line = all_lines[conclusion_index - 1]
+        if previous_line.line_number != cited_end:
+            return (
+                False,
+                f"The line before this one must be the end of the cited subproof "
+                f"(expected line {cited_end})",
+            )
+
+        end_line = self.get_line_by_number(cited_end)
+        if not end_line:
+            return False, "Subproof end line not found"
+
+        assumption_stmt = subproof.start_line.statement
+        return self._check_negation_introduction(
+            inferred_line.statement,
+            assumption_stmt,
+            end_line.statement,
         )
 
     def validate_equality_elimination(
@@ -1002,6 +1128,11 @@ class ProofValidator:
             return (
                 False,
                 "→I is not used on the last row; close the subproof on an inferred line instead.",
+            )
+        if rule in ["¬I", "~I", "!I"]:
+            return (
+                False,
+                "¬I is not used on the last row; close the subproof on an inferred line instead.",
             )
         if rule in ["→E", "->E"]:
             if len(referenced_lines) != 2:

@@ -379,6 +379,12 @@ class MainWindow(QMainWindow):
                     "for the other in the first sentence (predicate or identity, e.g. "
                     "a=b and b=c gives a=c); cite first line then identity, e.g. =E1,2"
                 )
+            if rule == "¬I":
+                button.setToolTip(
+                    "Negation introduction — cite the subproof from its assumption through ⊥, "
+                    "e.g. ¬I 2-9; the conclusion is ¬φ where φ is that assumption (or A if the "
+                    "assumption was ¬A)."
+                )
             if rule == "¬E":
                 button.setToolTip(
                     "Negation elimination (double negation) — from ¬¬P infer P; cite the "
