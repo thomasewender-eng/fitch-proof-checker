@@ -147,7 +147,8 @@ class MainWindow(QMainWindow):
         add_premise_button.setFixedSize(*config.BUTTON_SIZE_LARGE)
         add_premise_button.setToolTip("Add premise")
         add_premise_button.setStyleSheet(config.STYLES["round_success_button"])
-        add_premise_button.clicked.connect(self.add_premise_field)
+        # Wrap: QPushButton.clicked emits bool; do not pass it to add_premise_field(focus_new=...)
+        add_premise_button.clicked.connect(lambda: self.add_premise_field())
         proof_input_layout.addWidget(add_premise_button)
 
         # Inferred sentences section
@@ -167,10 +168,10 @@ class MainWindow(QMainWindow):
         self.check_proof_button = check_proof_button
 
         # Add initial proof lines using the new proof structure
-        self.add_edit_field_new()
+        self.add_edit_field_new(focus_new=False)
 
         # Add initial premise field
-        self.add_premise_field()
+        self.add_premise_field(focus_new=False)
 
         # Add buttons for new line and new subproof
         self.buttons_layout = QHBoxLayout()
@@ -378,6 +379,15 @@ class MainWindow(QMainWindow):
                     "for the other in the first sentence (predicate or identity, e.g. "
                     "a=b and b=c gives a=c); cite first line then identity, e.g. =E1,2"
                 )
+            if rule == "¬E":
+                button.setToolTip(
+                    "Negation elimination (double negation) — from ¬¬P infer P; cite the "
+                    "double-negated line, e.g. ¬E1"
+                )
+            if rule == "⊥I":
+                button.setToolTip(
+                    "Contradiction introduction — from P and ¬P infer ⊥; cite both lines, e.g. ⊥I1,2"
+                )
             button.clicked.connect(lambda checked, r=rule: self.insert_rule(r))
             rules_grid.addWidget(button, row, col)
 
@@ -398,11 +408,24 @@ class MainWindow(QMainWindow):
 
         logical_operators = ['∧', '∨', '¬', '→', '↔', '∀', '∃', '⊥', '=']
         operator_map = {'∧': '&', '∨': '|', '¬': '!', '→': '->', '↔': '<->', '∀': '@', '∃': '€', '⊥': '⊥', '=': '='}
+        # Shortcuts match convert_logical_symbols_generic (typed text is replaced on change).
+        operator_tooltips = {
+            '∧': "Conjunction\nShortcut: &",
+            '∨': "Disjunction\nShortcut: |",
+            '¬': "Negation\nShortcut: !",
+            '→': "Implication\nShortcut: ->",
+            '↔': "Biconditional\nShortcut: <->",
+            '∀': "Universal quantifier\nShortcut: @",
+            '∃': "Existential quantifier\nShortcut: €",
+            '⊥': "Contradiction\n(No shortcut in auto-convert — use button or paste ⊥)",
+            '=': "Equality\nShortcut: =",
+        }
         for i, operator in enumerate(logical_operators):
             row = i // 3
             col = i % 3
             button = QPushButton(operator)
             button.setStyleSheet(config.STYLES["logic_button"])
+            button.setToolTip(operator_tooltips[operator])
             button.clicked.connect(lambda checked, op=operator_map[operator]: self.insert_operator(op))
             logical_grid.addWidget(button, row, col)
 
@@ -649,14 +672,14 @@ class MainWindow(QMainWindow):
             # No field focused, add at the end
             self.add_edit_field_new()
 
-    def add_edit_field_new(self, insert_after_line=None):
+    def add_edit_field_new(self, insert_after_line=None, focus_new=True):
         """Add a new inferred line using the proof structure"""
         if len(self.proof.lines) < self.max_fields:
             # Create the proof line
             line = self.proof.add_line("", "", insert_after_line)
             
             # Create UI for the line
-            self.create_ui_for_proof_line(line)
+            ui = self.create_ui_for_proof_line(line)
             
             # Update line numbers in UI
             self.proof.renumber_lines()
@@ -668,6 +691,9 @@ class MainWindow(QMainWindow):
             
             # Update tab order
             self.update_tab_order()
+            
+            if focus_new:
+                self._focus_statement_field(ui.get("field"))
             
             return line
 
@@ -690,7 +716,7 @@ class MainWindow(QMainWindow):
             line, subproof = self.proof.start_subproof("", "", insert_after_line)
             
             # Create UI for the subproof start line
-            self.create_ui_for_proof_line(line)
+            ui = self.create_ui_for_proof_line(line)
             
             # Update line numbers in UI
             self.proof.renumber_lines()
@@ -702,6 +728,8 @@ class MainWindow(QMainWindow):
             
             # Update tab order
             self.update_tab_order()
+            
+            self._focus_statement_field(ui.get("field"))
             
             return line, subproof
 
@@ -727,7 +755,7 @@ class MainWindow(QMainWindow):
             line = self.proof.add_line("", "", insert_after_line)
             
             # Create UI for the line
-            self.create_ui_for_proof_line(line)
+            ui = self.create_ui_for_proof_line(line)
             
             # Update line numbers in UI
             self.proof.renumber_lines()
@@ -739,6 +767,8 @@ class MainWindow(QMainWindow):
             
             # Update tab order
             self.update_tab_order()
+            
+            self._focus_statement_field(ui.get("field"))
             
             return line
 
@@ -864,14 +894,14 @@ class MainWindow(QMainWindow):
                         premise_field = self.premise_fields[i]
                         premise_field.setPlaceholderText(f"Line {new_line_number}: Enter premise")
 
-    def add_premise_field(self):
+    def add_premise_field(self, focus_new=True):
         """Add a new premise field and result label to the layout"""
         if len(self.premise_fields) < self.max_fields:
             # Create the proof line
             premise_line = self.proof.add_premise("")
             
             # Create UI for the premise line
-            self.create_ui_for_proof_line(premise_line)
+            ui = self.create_ui_for_proof_line(premise_line)
             
             # Update line numbers in UI
             self.proof.renumber_lines()
@@ -883,7 +913,16 @@ class MainWindow(QMainWindow):
             # Enable/disable add button based on field count
             self.update_add_premise_button_state()
             
+            if focus_new:
+                self._focus_statement_field(ui.get("field"))
+            
             return premise_line
+
+    def _focus_statement_field(self, field):
+        """Move keyboard focus to a statement field after layout/tab-order updates."""
+        if field is None:
+            return
+        QtCore.QTimer.singleShot(0, lambda f=field: f.setFocus())
 
     def on_field_focus(self, field, event):
         """Track which field has focus"""
@@ -1183,7 +1222,7 @@ class MainWindow(QMainWindow):
             line, subproof = self.proof.start_subproof("", "")
             
             # Create UI for the subproof start line
-            self.create_ui_for_proof_line(line)
+            ui = self.create_ui_for_proof_line(line)
             
             # Update button visibility (only if buttons exist)
             if hasattr(self, 'add_field_button'):
@@ -1191,6 +1230,8 @@ class MainWindow(QMainWindow):
             
             # Update tab order
             self.update_tab_order()
+            
+            self._focus_statement_field(ui.get("field"))
             
             return line, subproof
 
@@ -1208,39 +1249,62 @@ class MainWindow(QMainWindow):
             # Start a new subproof
             self.add_subproof_new()
 
+    def _safe_set_tab_order(self, w1, w2):
+        """Link Tab: w1 → w2 when both are in the same window."""
+        if (
+            w1 is not None
+            and w2 is not None
+            and w1.window() == w2.window()
+            and w1.window() is not None
+        ):
+            self.setTabOrder(w1, w2)
+
     def update_tab_order(self):
-        """Update the tab order for the edit fields and check proof button"""
-        # Set tab order between edit fields
-        for i in range(len(self.edit_fields) - 1):
-            if (self.edit_fields[i].window() == self.edit_fields[i + 1].window() and 
-                self.edit_fields[i].window() is not None):
-                self.setTabOrder(self.edit_fields[i], self.edit_fields[i + 1])
-        
-        # Set tab order from last field to check proof button
-        if (self.edit_fields and hasattr(self, 'check_proof_button') and 
-            self.edit_fields[-1].window() == self.check_proof_button.window() and
-            self.edit_fields[-1].window() is not None):
-            self.setTabOrder(self.edit_fields[-1], self.check_proof_button)
+        """Tab order: premises (in order), then each statement → justification (if any) → next statement, then goal → goal rule → Check Proof."""
+        prev = None
 
-        # Set tab order between justification fields
-        for i in range(len(self.justification_fields) - 1):
-            if (self.justification_fields[i].window() == self.justification_fields[i + 1].window() and
-                self.justification_fields[i].window() is not None):
-                self.setTabOrder(self.justification_fields[i], self.justification_fields[i + 1])
+        for pf in self.premise_fields:
+            if prev is not None:
+                self._safe_set_tab_order(prev, pf)
+            prev = pf
 
-        # Set tab order from last justification field to check proof button
-        if (self.justification_fields and hasattr(self, 'check_proof_button') and
-            self.justification_fields[-1].window() == self.check_proof_button.window() and
-            self.justification_fields[-1].window() is not None):
-            self.setTabOrder(self.justification_fields[-1], self.check_proof_button)
+        for line in self.proof.lines:
+            ui = self._get_line_ui(line)
+            if not ui:
+                continue
+            field = ui.get("field")
+            if not field:
+                continue
+            jf = ui.get("justification_field")
+            if prev is not None:
+                self._safe_set_tab_order(prev, field)
+            elif self.premise_fields:
+                self._safe_set_tab_order(self.premise_fields[-1], field)
+            prev = field
+            if jf:
+                self._safe_set_tab_order(field, jf)
+                prev = jf
+
+        if hasattr(self, "goal_field") and self.goal_field is not None:
+            if prev is not None:
+                self._safe_set_tab_order(prev, self.goal_field)
+            elif self.premise_fields:
+                self._safe_set_tab_order(self.premise_fields[-1], self.goal_field)
+            prev = self.goal_field
+            if hasattr(self, "goal_justification_field") and self.goal_justification_field is not None:
+                self._safe_set_tab_order(self.goal_field, self.goal_justification_field)
+                prev = self.goal_justification_field
+
+        if hasattr(self, "check_proof_button") and self.check_proof_button is not None and prev is not None:
+            self._safe_set_tab_order(prev, self.check_proof_button)
 
     def clear_proof(self):
         """Clear all proof lines"""
         self.clear_edit_fields()
         # Add initial fields back using the new proof structure
-        self.add_edit_field_new()
-        self.add_edit_field_new()
-        self.add_edit_field_new()
+        self.add_edit_field_new(focus_new=False)
+        self.add_edit_field_new(focus_new=False)
+        self.add_edit_field_new(focus_new=True)
         self._reset_check_proof_button_style()
 
     def new_proof(self):
@@ -1261,10 +1325,10 @@ class MainWindow(QMainWindow):
             self.set_result_state(self.goal_result_label, PENDING_STATE)
         
         # Add one premise field
-        self.add_premise_field()
+        self.add_premise_field(focus_new=False)
         
         # Add one inferred sentence field
-        self.add_edit_field_new()
+        self.add_edit_field_new(focus_new=False)
         
         # Update button visibility (only if buttons exist)
         if hasattr(self, 'add_field_button'):
@@ -1913,8 +1977,9 @@ class MainWindow(QMainWindow):
                 
                 # Clear existing fields and add new ones based on loaded proof
                 self.clear_edit_fields()
-                for i in range(len(proof_lines)):
-                    self.add_edit_field_new()
+                n_lines = len(proof_lines)
+                for i in range(n_lines):
+                    self.add_edit_field_new(focus_new=(n_lines > 0 and i == n_lines - 1))
                     if i < len(self.edit_fields):
                         self.edit_fields[i].setText(proof_lines.get(f"line{i+1}", ""))
 

@@ -102,6 +102,9 @@ class ProofValidator:
             "->E",
             "→I",
             "->I",
+            "¬E",
+            "~E",
+            "⊥I",
             "=E",
             "=I",
         ]
@@ -175,6 +178,18 @@ class ProofValidator:
                 return False, "∧E requires exactly one referenced line"
             return self.validate_conjunction_elimination(
                 line_number, referenced_lines[0]
+            )
+        if rule in ["¬E", "~E"]:
+            if len(referenced_lines) != 1:
+                return False, "¬E requires exactly one cited line (e.g. ¬E1)"
+            return self.validate_negation_elimination(
+                line_number, referenced_lines[0]
+            )
+        if rule == "⊥I":
+            if len(referenced_lines) != 2:
+                return False, "⊥I requires exactly two cited lines (e.g. ⊥I1,2)"
+            return self.validate_contradiction_introduction(
+                line_number, referenced_lines[0], referenced_lines[1]
             )
         if rule in ["R", "Reit", "Reiter"]:
             if len(referenced_lines) != 1:
@@ -370,6 +385,40 @@ class ProofValidator:
                 break
             s = stripped
         return None, None
+
+    def _strip_one_leading_negation(self, statement: str):
+        """If the outermost connective is negation, return the operand; else None."""
+        s = self._strip_outer_grouping((statement or "").strip())
+        if not s:
+            return None
+        for op in ("¬", "~", "!"):
+            if s.startswith(op):
+                return self._strip_outer_grouping(s[len(op) :].strip())
+        return None
+
+    def _inner_after_double_negation(self, statement: str):
+        """If the formula is ¬¬φ (possibly grouped), return φ; else None."""
+        inner = self._strip_one_leading_negation(statement)
+        if inner is None:
+            return None
+        inner2 = self._strip_one_leading_negation(inner)
+        if inner2 is None:
+            return None
+        return inner2
+
+    def _statement_is_contradiction_symbol(self, statement: str) -> bool:
+        s = self._strip_outer_grouping((statement or "").strip())
+        return s.strip() == "⊥"
+
+    def _one_is_negation_of_other(self, stmt_a: str, stmt_b: str) -> bool:
+        """True iff one formula is a single leading negation of the other (after grouping)."""
+        na = self._strip_one_leading_negation(stmt_a)
+        if na is not None and self._statements_equivalent(na, stmt_b):
+            return True
+        nb = self._strip_one_leading_negation(stmt_b)
+        if nb is not None and self._statements_equivalent(nb, stmt_a):
+            return True
+        return False
 
     def _statement_is_only_atomic_identity(self, statement: str) -> bool:
         s = self._strip_outer_grouping((statement or "").strip())
@@ -572,6 +621,63 @@ class ProofValidator:
                 f"Inferred sentence '{inf}' is not the consequent '{consequent}'",
             )
         return True, "→E rule correctly applied"
+
+    def _check_negation_elimination(self, inferred_stmt: str, premise_stmt: str):
+        """¬E: from ¬¬φ infer φ (double negation elimination)."""
+        inner = self._inner_after_double_negation(premise_stmt)
+        if inner is None:
+            return False, "Cited line is not a double negation (e.g. ¬¬P)"
+        if not self._statements_equivalent(inferred_stmt, inner):
+            return (
+                False,
+                f"Inferred sentence must be '{inner.strip()}' (inner formula after ¬¬ on cited line)",
+            )
+        return True, "¬E rule correctly applied"
+
+    def _check_contradiction_introduction(
+        self, inferred_stmt: str, premise1_stmt: str, premise2_stmt: str
+    ):
+        """⊥I: from P and ¬P infer ⊥ (order of cites does not matter)."""
+        if not self._statement_is_contradiction_symbol(inferred_stmt):
+            return False, "Inferred sentence must be ⊥ (contradiction)"
+        if not self._one_is_negation_of_other(premise1_stmt, premise2_stmt):
+            return (
+                False,
+                "Cited lines must be a sentence and its negation (e.g. P and ¬P)",
+            )
+        return True, "⊥I rule correctly applied"
+
+    def validate_contradiction_introduction(
+        self, conclusion_line_number, premise1_line_number, premise2_line_number
+    ):
+        inferred_line = self.get_line_by_number(conclusion_line_number)
+        if not inferred_line:
+            return False, "One or more lines not found"
+        cites, err = self._cited_lines_ready(
+            [premise1_line_number, premise2_line_number], inferred_line
+        )
+        if cites is None:
+            return False, err
+        premise1_line, premise2_line = cites
+        return self._check_contradiction_introduction(
+            inferred_line.statement,
+            premise1_line.statement,
+            premise2_line.statement,
+        )
+
+    def validate_negation_elimination(
+        self, conclusion_line_number, premise_line_number
+    ):
+        inferred_line = self.get_line_by_number(conclusion_line_number)
+        if not inferred_line:
+            return False, "One or more lines not found"
+        cites, err = self._cited_lines_ready([premise_line_number], inferred_line)
+        if cites is None:
+            return False, err
+        (premise_line,) = cites
+        return self._check_negation_elimination(
+            inferred_line.statement, premise_line.statement
+        )
 
     def validate_equality_elimination(
         self, conclusion_line_number, formula_line_number, identity_line_number
@@ -935,6 +1041,18 @@ class ProofValidator:
             return self.validate_conjunction_elimination_for_goal(
                 goal_statement, referenced_lines[0]
             )
+        if rule in ["¬E", "~E"]:
+            if len(referenced_lines) != 1:
+                return False, "¬E requires exactly one cited line (e.g. ¬E1)."
+            return self.validate_negation_elimination_for_goal(
+                goal_statement, referenced_lines[0]
+            )
+        if rule == "⊥I":
+            if len(referenced_lines) != 2:
+                return False, "⊥I requires exactly two cited lines (e.g. ⊥I1,2)."
+            return self.validate_contradiction_introduction_for_goal(
+                goal_statement, referenced_lines[0], referenced_lines[1]
+            )
         if rule in ["R", "Reit", "Reiter"]:
             if len(referenced_lines) != 1:
                 return False, "R requires exactly one cited line (e.g. R1)."
@@ -1003,6 +1121,30 @@ class ProofValidator:
             return False, err
         premise1_line, premise2_line = cites
         return self._check_implication_elimination(
+            goal_statement,
+            premise1_line.statement,
+            premise2_line.statement,
+        )
+
+    def validate_negation_elimination_for_goal(self, goal_statement, premise_line_number):
+        cites, err = self._cited_lines_ready([premise_line_number], anchor_line=None)
+        if cites is None:
+            return False, err
+        (premise_line,) = cites
+        return self._check_negation_elimination(
+            goal_statement, premise_line.statement
+        )
+
+    def validate_contradiction_introduction_for_goal(
+        self, goal_statement, premise1_line_number, premise2_line_number
+    ):
+        cites, err = self._cited_lines_ready(
+            [premise1_line_number, premise2_line_number], anchor_line=None
+        )
+        if cites is None:
+            return False, err
+        premise1_line, premise2_line = cites
+        return self._check_contradiction_introduction(
             goal_statement,
             premise1_line.statement,
             premise2_line.statement,
