@@ -64,6 +64,8 @@ class Subproof:
         return depth
 
     def find_line_by_number(self, line_number):
+        if self.start_line and self.start_line.line_number == line_number:
+            return self.start_line
         for line in self.lines:
             if line.line_number == line_number:
                 return line

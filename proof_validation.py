@@ -653,25 +653,29 @@ class ProofValidator:
     def _check_implication_elimination(
         self, inferred_stmt: str, premise1_stmt: str, premise2_stmt: str
     ):
-        """→E: first cite is A→B, second cite is A, inferred formula is B."""
-        if not self._statement_contains_implication_arrow(premise1_stmt):
-            return False, "First cited line is not an implication"
-        antecedent, consequent = self._split_top_level_implication(premise1_stmt)
-        if antecedent is None or consequent is None:
-            return False, "Invalid implication format in first cited line"
-        p2 = premise2_stmt.strip()
-        if not self._statements_equivalent(premise2_stmt, antecedent):
-            return (
-                False,
-                f"Second cited line '{p2}' is not the antecedent '{antecedent}'",
-            )
-        if not self._statements_equivalent(inferred_stmt, consequent):
-            inf = (inferred_stmt or "").strip()
-            return (
-                False,
-                f"Inferred sentence '{inf}' is not the consequent '{consequent}'",
-            )
-        return True, "→E rule correctly applied"
+        """→E: from A→B and A infer B; citation order does not matter."""
+        for impl_stmt, other_stmt in (
+            (premise1_stmt, premise2_stmt),
+            (premise2_stmt, premise1_stmt),
+        ):
+            if not self._statement_contains_implication_arrow(impl_stmt):
+                continue
+            antecedent, consequent = self._split_top_level_implication(impl_stmt)
+            if antecedent is None or consequent is None:
+                continue
+            if not self._statements_equivalent(other_stmt, antecedent):
+                continue
+            if not self._statements_equivalent(inferred_stmt, consequent):
+                inf = (inferred_stmt or "").strip()
+                return (
+                    False,
+                    f"Inferred sentence '{inf}' is not the consequent '{consequent}'",
+                )
+            return True, "→E rule correctly applied"
+        return (
+            False,
+            "Cited lines must be an implication and its antecedent (e.g. A→B and A)",
+        )
 
     def _check_negation_elimination(self, inferred_stmt: str, premise_stmt: str):
         """¬E: from ¬¬φ infer φ (double negation elimination)."""
@@ -846,18 +850,17 @@ class ProofValidator:
         if not subproof.start_line:
             return False, "Subproof has no assumption line"
 
-        subproof_lines = self.get_lines_in_subproof(subproof)
-        if not subproof_lines:
-            return False, "Subproof has no lines after the assumption"
-
         antecedent, consequent = self._split_top_level_implication(inferred_line.statement)
         if antecedent is None or consequent is None:
             return False, "Invalid implication format"
         if not self._statements_equivalent(subproof.start_line.statement, antecedent):
             return False, f"Subproof doesn't start with antecedent '{antecedent}'"
-        last_line = subproof_lines[-1]
-        if not self._statements_equivalent(last_line.statement, consequent):
-            return False, f"Subproof doesn't end with consequent '{consequent}'"
+        if not self._subproof_contains_statement(subproof, consequent):
+            return (
+                False,
+                f"Subproof must contain the consequent '{consequent}' "
+                "(anywhere under the assumption)",
+            )
         return True, "→I rule correctly applied"
 
     def validate_implication_elimination(
@@ -946,6 +949,17 @@ class ProofValidator:
             return start, start
         end = max(line.line_number for line in lines)
         return start, end
+
+    def _subproof_contains_statement(self, subproof, target_stmt: str) -> bool:
+        """True if the assumption or any line inside the subproof matches target_stmt."""
+        if not subproof or not subproof.start_line:
+            return False
+        if self._statements_equivalent(subproof.start_line.statement, target_stmt):
+            return True
+        for line in self.get_lines_in_subproof(subproof):
+            if self._statements_equivalent(line.statement, target_stmt):
+                return True
+        return False
 
     def _validate_disjunction_elimination_core(
         self, conclusion_statement: str, disjunction_line, subproof_ranges, conclusion_line_number=None
