@@ -19,7 +19,7 @@ RESULT_VISUALS = {
 
 LINE_LABEL_STYLES = {
     "premise": config.STYLES["line_label"],
-    "inferred": config.STYLES["line_label"],
+    "inferred": config.STYLES["line_label_inferred"],
     "subproof_start": config.STYLES["subproof_line_label"],
 }
 

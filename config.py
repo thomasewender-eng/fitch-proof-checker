@@ -51,46 +51,57 @@ INDENTATION_WIDTH = 20
 FITCH_BAR_WIDTH = 4
 PROOF_ROW_HEIGHT = 34
 
-# Colors
+# Colors — warm paper / navy / forest / rust palette (see design reference)
 COLORS = {
-    # Primary colors
-    'primary': '#007bff',
-    'primary_hover': '#0056b3',
-    'secondary': '#6c757d',
-    'secondary_hover': '#545b62',
-    
-    # Success/Error colors
-    'success': '#28a745',
-    'success_hover': '#1e7e34',
-    'danger': '#dc3545',
-    'danger_hover': '#c82333',
-    'warning': '#ffc107',
-    'warning_hover': '#e0a800',
-    'info': '#17a2b8',
-    'info_hover': '#138496',
-    
-    # Background colors
-    'background': '#f8f9fa',
-    'background_white': '#ffffff',
-    'background_light': '#e9ecef',
-    
-    # Border colors
-    'border': '#dee2e6',
-    'border_light': '#ced4da',
-    
-    # Text colors
-    'text_primary': '#495057',
-    'text_secondary': '#6c757d',
-    'text_light': '#ffffff',
-    
-    # Subproof colors
-    'subproof': '#6f42c1',
-    'subproof_hover': '#5a32a3',
-    
-    # Goal colors
-    'goal_background': '#fff3cd',
-    'goal_border': '#ffeaa7',
-    'goal_text': '#856404'
+    # Surfaces
+    'background': '#F2ECE0',
+    'background_white': '#FFFFFF',
+    'background_light': '#E8E4DC',
+    'background_input': '#FAF8F5',
+    'sidebar_bg': '#E8E4DC',
+
+    # Accents (Fitch rules, primary actions, premise line numbers)
+    'navy': '#1E3A5F',
+    'navy_hover': '#162D4A',
+    'primary': '#1E3A5F',
+    'primary_hover': '#162D4A',
+
+    # Forest (inferred line numbers, predicates)
+    'forest': '#2D4A2D',
+    'forest_hover': '#243A24',
+    'success': '#2D4A2D',
+    'success_hover': '#243A24',
+
+    # Rust (operators, warm secondary actions)
+    'rust': '#7A2C16',
+    'rust_hover': '#5F220F',
+    'secondary': '#7A2C16',
+    'secondary_hover': '#5F220F',
+
+    # Neutrals / text
+    'border': '#D4CFC4',
+    'border_light': '#C9C4BA',
+    'text_primary': '#3D3830',
+    'text_secondary': '#6B6458',
+    'text_muted_header': '#A69580',
+    'text_light': '#FFFFFF',
+
+    # Status
+    'danger': '#9B2C2C',
+    'danger_hover': '#7A2323',
+    'warning': '#C48B3C',
+    'warning_hover': '#A87630',
+    'info': '#1E3A5F',
+    'info_hover': '#162D4A',
+
+    # Subproof (distinct from premise/inferred)
+    'subproof': '#4A3A6B',
+    'subproof_hover': '#3D3058',
+
+    # Goal row
+    'goal_background': '#FAF8F5',
+    'goal_border': '#D4CFC4',
+    'goal_text': '#A69580',
 }
 
 # Styling
@@ -98,7 +109,7 @@ STYLES = {
     'main_window': f"""
         QWidget {{
             background-color: {COLORS['background']};
-            border: 2px solid {COLORS['border']};
+            border: none;
             border-radius: 8px;
             padding: 10px;
             font-family: '{DEFAULT_FONT_FAMILY}', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
@@ -108,8 +119,18 @@ STYLES = {
     'panel': f"""
         QWidget {{
             background-color: {COLORS['background']};
-            border: 2px solid {COLORS['border']};
-            border-radius: 8px;
+            border: none;
+            border-radius: 10px;
+            padding: 10px;
+            font-family: '{DEFAULT_FONT_FAMILY}', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        }}
+    """,
+
+    'panel_sidebar': f"""
+        QWidget {{
+            background-color: {COLORS['sidebar_bg']};
+            border: 1px solid {COLORS['border']};
+            border-radius: 10px;
             padding: 8px;
             font-family: '{DEFAULT_FONT_FAMILY}', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
         }}
@@ -119,20 +140,70 @@ STYLES = {
         QWidget {{
             background-color: {COLORS['background_white']};
             border: 1px solid {COLORS['border_light']};
-            border-radius: 6px;
+            border-radius: 8px;
             padding: 4px;
             margin: 2px;
         }}
     """,
+
+    # Track + navy thumb — high contrast so the handle stays visible on Windows (Fusion style).
+    'scroll_area': f"""
+        QScrollArea {{
+            background-color: {COLORS['background_white']};
+            border: none;
+        }}
+        QScrollBar:vertical {{
+            border: none;
+            background-color: {COLORS['background_light']};
+            width: 12px;
+            margin: 0px;
+        }}
+        QScrollBar::groove:vertical {{
+            border: none;
+            background-color: {COLORS['border']};
+            border-radius: 6px;
+        }}
+        QScrollBar::handle:vertical {{
+            background-color: {COLORS['navy']};
+            border: 1px solid {COLORS['navy_hover']};
+            border-radius: 5px;
+            min-height: 28px;
+            margin: 2px;
+        }}
+        QScrollBar::handle:vertical:hover {{
+            background-color: {COLORS['navy_hover']};
+        }}
+        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+            border: none;
+            background: none;
+            height: 0px;
+        }}
+        QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
+            background: none;
+        }}
+    """,
     
+    # Premise line numbers — navy badge
     'line_label': f"""
-        background-color: {COLORS['secondary']};
+        background-color: {COLORS['navy']};
         color: {COLORS['text_light']};
-        border: 1.5px solid {COLORS['secondary_hover']};
+        border: 1.5px solid {COLORS['navy_hover']};
         font-weight: bold;
-        font-size: 16px;
+        font-size: 15px;
         padding: 4px 8px;
-        border-radius: 8px;
+        border-radius: 16px;
+        min-width: 1.4em;
+    """,
+
+    'line_label_inferred': f"""
+        background-color: {COLORS['forest']};
+        color: {COLORS['text_light']};
+        border: 1.5px solid {COLORS['forest_hover']};
+        font-weight: bold;
+        font-size: 15px;
+        padding: 4px 8px;
+        border-radius: 16px;
+        min-width: 1.4em;
     """,
     
     'subproof_line_label': f"""
@@ -140,75 +211,113 @@ STYLES = {
         color: {COLORS['text_light']};
         border: 1.5px solid {COLORS['subproof_hover']};
         font-weight: bold;
-        font-size: 16px;
+        font-size: 15px;
         padding: 4px 8px;
-        border-radius: 8px;
+        border-radius: 16px;
+        min-width: 1.4em;
     """,
     
+    # Default: match inferred statement field; valid/error applied in MainWindow._apply_rule_field_feedback
     'justification_field': f"""
         QLineEdit {{
-            background-color: {COLORS['background']};
+            background-color: {COLORS['background_input']};
+            color: {COLORS['text_primary']};
             border: 1px solid {COLORS['border_light']};
-            border-radius: 4px;
+            border-radius: 6px;
             padding: 6px;
             font-family: '{DEFAULT_FONT_FAMILY}', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
             font-size: 12px;
         }}
         QLineEdit:focus {{
-            border: 1px solid {COLORS['primary']};
+            border: 1px solid {COLORS['navy']};
+        }}
+    """,
+
+    'justification_field_valid': f"""
+        QLineEdit {{
+            background-color: #D8EDE0;
+            color: {COLORS['forest']};
+            border: 1px solid #B8D9C8;
+            border-radius: 6px;
+            padding: 6px;
+            font-family: '{DEFAULT_FONT_FAMILY}', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            font-size: 12px;
+        }}
+        QLineEdit:focus {{
+            border: 1px solid {COLORS['forest']};
+        }}
+    """,
+
+    'justification_field_error': f"""
+        QLineEdit {{
+            background-color: #F5E0E0;
+            color: {COLORS['danger']};
+            border: 1px solid #E8C4C4;
+            border-radius: 6px;
+            padding: 6px;
+            font-family: '{DEFAULT_FONT_FAMILY}', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            font-size: 12px;
+        }}
+        QLineEdit:focus {{
+            border: 1px solid {COLORS['danger']};
         }}
     """,
 
     # Premise and inferred statement boxes (must match each other; avoid default QLineEdit sizing drift).
     'proof_statement_field': f"""
         QLineEdit {{
-            background-color: {COLORS['background']};
+            background-color: {COLORS['background_input']};
+            color: {COLORS['text_primary']};
             border: 1px solid {COLORS['border_light']};
-            border-radius: 4px;
+            border-radius: 6px;
             padding: 6px;
             font-family: '{DEFAULT_FONT_FAMILY}', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
             font-size: 12px;
         }}
         QLineEdit:focus {{
-            border: 1px solid {COLORS['primary']};
+            border: 1px solid {COLORS['navy']};
         }}
     """,
     
     'clear_button': f"""
         QPushButton {{
-            background-color: grey;
-            color: #000000;
+            background-color: {COLORS['border']};
+            color: {COLORS['text_primary']};
             border: none;
             border-radius: 16px;
-            font-size: 14px;
+            font-size: 12px;
+            font-weight: bold;
         }}
         QPushButton:hover {{
-            background-color: #5a6268;
+            background-color: {COLORS['border_light']};
         }}
     """,
     
     'result_label': f"""
-        background-color: {COLORS['background']};
+        background-color: {COLORS['background_input']};
         color: {COLORS['text_secondary']};
         border: 1px solid {COLORS['border_light']};
         font-weight: bold;
-        font-size: 14px;
+        font-size: 13px;
+        border-radius: 6px;
     """,
     
     'result_success': f"""
-        background-color: #d4edda;
-        color: #155724;
-        border: 1px solid #c3e6cb;
+        background-color: #D8EDE0;
+        color: {COLORS['forest']};
+        border: 1px solid #B8D9C8;
         font-weight: bold;
         font-size: 14px;
+        border-radius: 6px;
     """,
     
     'result_error': f"""
-        background-color: #f8d7da;
-        color: #721c24;
-        border: 1px solid #f5c6cb;
+        background-color: #F5E0E0;
+        color: {COLORS['danger']};
+        border: 1px solid #E8C4C4;
         font-weight: bold;
         font-size: 14px;
+        border-radius: 6px;
     """,
     
     'add_button': f"""
@@ -259,54 +368,54 @@ STYLES = {
     # Match rule_button padding and font so grid rows share the same height as Fitch Rules.
     'logic_button': f"""
         QPushButton {{
-            background-color: {COLORS['warning']};
-            color: #212529;
+            background-color: {COLORS['rust']};
+            color: {COLORS['text_light']};
             border: none;
             padding: 8px;
-            border-radius: 4px;
+            border-radius: 8px;
             font-weight: bold;
             font-size: 12px;
         }}
         QPushButton:hover {{
-            background-color: {COLORS['warning_hover']};
+            background-color: {COLORS['rust_hover']};
         }}
     """,
     
     'rule_button': f"""
         QPushButton {{
-            background-color: {COLORS['secondary']};
+            background-color: {COLORS['navy']};
             color: {COLORS['text_light']};
             border: none;
             padding: 8px;
-            border-radius: 4px;
+            border-radius: 8px;
             font-weight: bold;
             font-size: 12px;
         }}
         QPushButton:hover {{
-            background-color: {COLORS['secondary_hover']};
+            background-color: {COLORS['navy_hover']};
         }}
     """,
     
     'predicate_button': f"""
         QPushButton {{
-            background-color: {COLORS['success']};
+            background-color: {COLORS['forest']};
             color: {COLORS['text_light']};
             border: none;
-            padding: 6px;
-            border-radius: 4px;
+            padding: 6px 10px;
+            border-radius: 8px;
             font-weight: bold;
             font-size: 11px;
         }}
         QPushButton:hover {{
-            background-color: {COLORS['success_hover']};
+            background-color: {COLORS['forest_hover']};
         }}
     """,
     
     'goal_widget': f"""
         QWidget {{
-            background-color: {COLORS['goal_background']};
-            border: 1px solid {COLORS['goal_border']};
-            border-radius: 4px;
+            background-color: {COLORS['background_white']};
+            border: 1px solid {COLORS['border']};
+            border-radius: 8px;
             padding: 4px;
             margin: 2px;
         }}
@@ -315,15 +424,16 @@ STYLES = {
     # Match proof_statement_field typography and chrome; goal_widget still frames the row.
     'goal_field': f"""
         QLineEdit {{
-            background-color: {COLORS['background']};
+            background-color: {COLORS['background_input']};
+            color: {COLORS['text_primary']};
             border: 1px solid {COLORS['border_light']};
-            border-radius: 4px;
+            border-radius: 6px;
             padding: 6px;
             font-family: '{DEFAULT_FONT_FAMILY}', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
             font-size: 12px;
         }}
         QLineEdit:focus {{
-            border: 1px solid {COLORS['primary']};
+            border: 1px solid {COLORS['navy']};
         }}
     """,
 
@@ -332,28 +442,30 @@ STYLES = {
             font-family: '{DEFAULT_FONT_FAMILY}', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
             font-size: {SECTION_HEADER_FONT_SIZE}px;
             font-weight: bold;
-            color: {COLORS['text_primary']};
-            padding: 8px;
-            background-color: {COLORS['background_light']};
-            border-radius: 6px;
-            margin-bottom: 8px;
+            color: {COLORS['text_muted_header']};
+            padding: 8px 4px;
+            background-color: transparent;
+            border-radius: 0;
+            margin-bottom: 4px;
         }}
     """,
 
     'section_label_sm': f"""
         font-family: '{DEFAULT_FONT_FAMILY}', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
         font-weight: bold;
-        color: {COLORS['text_primary']};
+        color: {COLORS['text_muted_header']};
         margin-bottom: 2px;
         font-size: {SECTION_HEADER_FONT_SIZE}px;
+        letter-spacing: 0.04em;
     """,
 
     'section_label_md': f"""
         font-family: '{DEFAULT_FONT_FAMILY}', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
         font-weight: bold;
-        color: {COLORS['text_primary']};
+        color: {COLORS['text_muted_header']};
         margin-bottom: 5px;
         font-size: {SECTION_HEADER_FONT_SIZE}px;
+        letter-spacing: 0.03em;
     """,
 
     'goal_label': f"""
@@ -363,52 +475,52 @@ STYLES = {
     """,
 
     'fitch_vertical_bar': f"""
-        background-color: {COLORS['text_primary']};
+        background-color: {COLORS['navy']};
         border-radius: 2px;
     """,
 
     'new_proof_button': f"""
         QPushButton {{
-            background-color: #fd7e14;
-            color: white;
+            background-color: {COLORS['rust']};
+            color: {COLORS['text_light']};
             border: none;
-            padding: 8px;
-            border-radius: 4px;
+            padding: 8px 14px;
+            border-radius: 8px;
             font-weight: bold;
             font-size: 12px;
         }}
         QPushButton:hover {{
-            background-color: #e8690b;
+            background-color: {COLORS['rust_hover']};
         }}
     """,
 
     'check_button_neutral': f"""
         QPushButton {{
-            background-color: {COLORS['secondary']};
-            color: white;
+            background-color: {COLORS['navy']};
+            color: {COLORS['text_light']};
             border: none;
-            padding: 12px;
-            border-radius: 4px;
+            padding: 12px 18px;
+            border-radius: 8px;
             font-weight: bold;
             font-size: 14px;
         }}
         QPushButton:hover {{
-            background-color: {COLORS['secondary_hover']};
+            background-color: {COLORS['navy_hover']};
         }}
     """,
 
     'check_button_success': f"""
         QPushButton {{
-            background-color: {COLORS['success']};
-            color: white;
+            background-color: {COLORS['forest']};
+            color: {COLORS['text_light']};
             border: none;
-            padding: 12px;
-            border-radius: 4px;
+            padding: 12px 18px;
+            border-radius: 8px;
             font-weight: bold;
             font-size: 14px;
         }}
         QPushButton:hover {{
-            background-color: {COLORS['success_hover']};
+            background-color: {COLORS['forest_hover']};
         }}
     """,
 
@@ -429,29 +541,29 @@ STYLES = {
 
     'round_success_button': f"""
         QPushButton {{
-            background-color: {COLORS['success']};
-            color: white;
+            background-color: {COLORS['navy']};
+            color: {COLORS['text_light']};
             border: none;
             border-radius: 20px;
             font-weight: bold;
             font-size: 20px;
         }}
         QPushButton:hover {{
-            background-color: {COLORS['success_hover']};
+            background-color: {COLORS['navy_hover']};
         }}
     """,
 
     'warning_round_button': f"""
         QPushButton {{
-            background-color: #fd7e14;
-            color: white;
+            background-color: {COLORS['rust']};
+            color: {COLORS['text_light']};
             border: none;
             border-radius: 20px;
             font-weight: bold;
             font-size: 14px;
         }}
         QPushButton:hover {{
-            background-color: #e8690b;
+            background-color: {COLORS['rust_hover']};
         }}
     """,
 
@@ -471,41 +583,41 @@ STYLES = {
 
     'file_button_save': f"""
         QPushButton {{
-            background-color: {COLORS['info']};
-            color: white;
+            background-color: {COLORS['navy']};
+            color: {COLORS['text_light']};
             border: none;
-            padding: 6px;
-            border-radius: 3px;
+            padding: 6px 10px;
+            border-radius: 6px;
             font-weight: bold;
             font-size: 10px;
         }}
         QPushButton:hover {{
-            background-color: {COLORS['info_hover']};
+            background-color: {COLORS['navy_hover']};
         }}
     """,
 
     'file_button_load': f"""
         QPushButton {{
-            background-color: {COLORS['subproof']};
-            color: white;
+            background-color: {COLORS['forest']};
+            color: {COLORS['text_light']};
             border: none;
-            padding: 6px;
-            border-radius: 3px;
+            padding: 6px 10px;
+            border-radius: 6px;
             font-weight: bold;
             font-size: 10px;
         }}
         QPushButton:hover {{
-            background-color: {COLORS['subproof_hover']};
+            background-color: {COLORS['forest_hover']};
         }}
     """,
 
     'file_button_clear': f"""
         QPushButton {{
             background-color: {COLORS['danger']};
-            color: white;
+            color: {COLORS['text_light']};
             border: none;
-            padding: 6px;
-            border-radius: 3px;
+            padding: 6px 10px;
+            border-radius: 6px;
             font-weight: bold;
             font-size: 10px;
         }}

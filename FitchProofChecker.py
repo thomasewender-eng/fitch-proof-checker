@@ -31,7 +31,7 @@ from ui_styles import (
     result_visual,
     statement_placeholder,
 )
-from validation_states import ERROR_STATE, INVALID_STATE, PENDING_STATE
+from validation_states import ERROR_STATE, INVALID_STATE, PENDING_STATE, VALID_STATE
 import math
 import json
 import re
@@ -166,6 +166,9 @@ class MainWindow(QMainWindow):
             QApplication.setFont(font)
 
         central_widget = QWidget()
+        central_widget.setStyleSheet(
+            f"QWidget {{ background-color: {config.COLORS['background']}; }}"
+        )
         self.setCentralWidget(central_widget)
 
         main_layout = QHBoxLayout()
@@ -221,6 +224,9 @@ class MainWindow(QMainWindow):
         proof_input_layout.addWidget(inferred_label)
 
         self._inferred_scroll_content = QWidget()
+        self._inferred_scroll_content.setStyleSheet(
+            f"QWidget {{ background-color: {config.COLORS['background_white']}; }}"
+        )
         self.edit_fields_container = QVBoxLayout()
         self._inferred_scroll_content.setLayout(self.edit_fields_container)
         self.edit_fields_container.setContentsMargins(0, 0, 0, 0)
@@ -232,6 +238,7 @@ class MainWindow(QMainWindow):
         self.inferred_scroll.setFrameShape(QFrame.NoFrame)
         self.inferred_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.inferred_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.inferred_scroll.setStyleSheet(config.STYLES["scroll_area"])
         self.inferred_scroll.setMinimumHeight(config.INFERRED_SECTION_SCROLL_MIN_HEIGHT)
         self.inferred_scroll.setSizePolicy(
             QSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
@@ -400,7 +407,7 @@ class MainWindow(QMainWindow):
 
         # Right Panel: Logic Palette (1/3 of width)
         logic_panel = QWidget()
-        logic_panel.setStyleSheet(config.STYLES["panel"])
+        logic_panel.setStyleSheet(config.STYLES["panel_sidebar"])
         self.right_layout = QVBoxLayout()
         logic_panel.setLayout(self.right_layout)
 
@@ -694,7 +701,7 @@ class MainWindow(QMainWindow):
             line_label = QLabel(f"{line_number}.")
             line_label.setFixedSize(*config.LINE_LABEL_SIZE)
             line_label.setAlignment(Qt.Alignment(0x0004))
-            line_label.setStyleSheet(config.STYLES["line_label"])
+            line_label.setStyleSheet(config.STYLES["line_label_inferred"])
             row_layout.addWidget(line_label)
             row_layout.addWidget(self._create_fitch_vertical_bar())
             
@@ -1288,7 +1295,7 @@ class MainWindow(QMainWindow):
             line_label = QLabel(f"{line_number}.")
             line_label.setFixedSize(*config.LINE_LABEL_SIZE)
             line_label.setAlignment(Qt.Alignment(0x0004))
-            line_label.setStyleSheet(config.STYLES["line_label"])
+            line_label.setStyleSheet(config.STYLES["line_label_inferred"])
             row_layout.addWidget(line_label)
             row_layout.addWidget(self._create_fitch_vertical_bar())
             
@@ -1909,21 +1916,18 @@ class MainWindow(QMainWindow):
         else:
             self.set_result_state(label, PENDING_STATE)
 
-    def _invalid_justification_style(self):
-        return (
-            config.STYLES["justification_field"]
-            + "\nQLineEdit { border: 2px solid #c62828; }\n"
-        )
-
     def _apply_rule_field_feedback(self, justification_field, feedback):
         if not justification_field:
             return
-        default_style = config.STYLES["justification_field"]
         justification_field.setToolTip("")
-        justification_field.setStyleSheet(default_style)
-        if feedback.state in (INVALID_STATE, ERROR_STATE) and feedback.message:
-            justification_field.setToolTip(feedback.message)
-            justification_field.setStyleSheet(self._invalid_justification_style())
+        if feedback.state == VALID_STATE:
+            justification_field.setStyleSheet(config.STYLES["justification_field_valid"])
+        elif feedback.state in (INVALID_STATE, ERROR_STATE):
+            if feedback.message:
+                justification_field.setToolTip(feedback.message)
+            justification_field.setStyleSheet(config.STYLES["justification_field_error"])
+        else:
+            justification_field.setStyleSheet(config.STYLES["justification_field"])
 
     def _proof_line_for_statement_field(self, field):
         for line, ui in self.line_ui_map.items():
@@ -1971,7 +1975,6 @@ class MainWindow(QMainWindow):
         # First, sync the proof structure with the UI
         self.sync_proof_with_ui()
         default_just_style = config.STYLES["justification_field"]
-        invalid_just_style = self._invalid_justification_style()
         for line in self.proof.lines:
             line_ui = self._get_line_ui(line)
             jf = line_ui.get('justification_field')

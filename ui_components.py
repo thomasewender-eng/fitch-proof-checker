@@ -19,6 +19,8 @@ from PyQt5.QtWidgets import QLineEdit, QWidget, QHBoxLayout, QLabel, QPushButton
 from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtGui import QFont
 
+import config
+
 
 class ClickableResultLabel(QLabel):
     """Status indicator that runs linewise check when clicked."""
@@ -92,6 +94,7 @@ class ProofLineWidget(QWidget):
         
         # Statement field
         self.statement_field = FocusTrackingLineEdit()
+        self.statement_field.setStyleSheet(config.STYLES["proof_statement_field"])
         if self.line_type == "premise":
             self.statement_field.setPlaceholderText(f"Line {self.line_number}: Enter premise")
         else:
@@ -104,18 +107,7 @@ class ProofLineWidget(QWidget):
             self.justification_field = FocusTrackingLineEdit()
             self.justification_field.setFixedWidth(80)
             self.justification_field.setPlaceholderText("Rule")
-            self.justification_field.setStyleSheet("""
-                QLineEdit {
-                    background-color: #f8f9fa;
-                    border: 1px solid #ced4da;
-                    border-radius: 4px;
-                    padding: 4px;
-                    font-size: 11px;
-                }
-                QLineEdit:focus {
-                    border: 1px solid #007bff;
-                }
-            """)
+            self.justification_field.setStyleSheet(config.STYLES["justification_field"])
             layout.addWidget(self.justification_field)
         
         # Clear button
@@ -141,7 +133,7 @@ class ProofLineWidget(QWidget):
             self.result_label = QLabel("⏳")
             self.result_label.setFixedSize(25, 25)
             self.result_label.setAlignment(Qt.Alignment(0x0004))
-            self.result_label.setStyleSheet("background-color: #f8f9fa; color: #6c757d; border: 1px solid #ced4da; font-weight: bold; font-size: 12px;")
+            self.result_label.setStyleSheet(config.STYLES["result_label"])
             layout.addWidget(self.result_label)
         
         self.setLayout(layout)
@@ -179,16 +171,16 @@ class ProofLineWidget(QWidget):
         if self.result_label:
             if is_error:
                 self.result_label.setText("❌")
-                self.result_label.setStyleSheet("background-color: #f8d7da; color: #721c24; border: 1px solid #f5c6cb; font-weight: bold; font-size: 12px;")
+                self.result_label.setStyleSheet(config.STYLES["result_error"])
             elif result is True:
                 self.result_label.setText("✅")
-                self.result_label.setStyleSheet("background-color: #d4edda; color: #155724; border: 1px solid #c3e6cb; font-weight: bold; font-size: 12px;")
+                self.result_label.setStyleSheet(config.STYLES["result_success"])
             elif result is False:
                 self.result_label.setText("❌")
-                self.result_label.setStyleSheet("background-color: #f8d7da; color: #721c24; border: 1px solid #f5c6cb; font-weight: bold; font-size: 12px;")
+                self.result_label.setStyleSheet(config.STYLES["result_error"])
             else:
                 self.result_label.setText("⏳")
-                self.result_label.setStyleSheet("background-color: #f8f9fa; color: #6c757d; border: 1px solid #ced4da; font-weight: bold; font-size: 12px;")
+                self.result_label.setStyleSheet(config.STYLES["result_label"])
 
 
 class IndentationSpacer(QWidget):
@@ -201,7 +193,11 @@ class IndentationSpacer(QWidget):
 
 class LogicPaletteButton(QPushButton):
     """Custom button for logic palette with consistent styling"""
-    def __init__(self, text, color="#6c757d", hover_color="#545b62", parent=None):
+    def __init__(self, text, color=None, hover_color=None, parent=None):
+        if color is None:
+            color = config.COLORS["text_secondary"]
+        if hover_color is None:
+            hover_color = config.COLORS["text_primary"]
         super().__init__(text, parent)
         self.setStyleSheet(f"""
             QPushButton {{
