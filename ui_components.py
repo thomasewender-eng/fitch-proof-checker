@@ -39,14 +39,26 @@ class ClickableResultLabel(QLabel):
 
 class FocusTrackingLineEdit(QLineEdit):
     """Custom QLineEdit that tracks focus events"""
-    def __init__(self, parent=None, focus_callback=None):
+    def __init__(self, parent=None, focus_callback=None, ctrl_enter_callback=None):
         super().__init__(parent)
         self.focus_callback = focus_callback
+        self.ctrl_enter_callback = ctrl_enter_callback
 
     def focusInEvent(self, event):
         if self.focus_callback:
             self.focus_callback(self, event)
         super().focusInEvent(event)
+
+    def keyPressEvent(self, event):
+        if (
+            self.ctrl_enter_callback
+            and event.modifiers() & Qt.ControlModifier
+            and event.key() in (Qt.Key_Return, Qt.Key_Enter)
+        ):
+            self.ctrl_enter_callback(self)
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
 
 class ProofLineWidget(QWidget):

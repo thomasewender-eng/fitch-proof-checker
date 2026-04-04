@@ -453,7 +453,10 @@ class MainWindow(QMainWindow):
         goal_layout.addWidget(goal_label)
         goal_layout.addWidget(self._create_fitch_vertical_bar())
 
-        self.goal_field = FocusTrackingLineEdit(focus_callback=self.on_field_focus)
+        self.goal_field = FocusTrackingLineEdit(
+            focus_callback=self.on_field_focus,
+            ctrl_enter_callback=self._on_ctrl_enter_line_edit,
+        )
         self.goal_field.setFocusPolicy(Qt.StrongFocus)
         self.goal_field.setPlaceholderText("Enter the goal statement to prove")
         self.goal_field.setStyleSheet(config.STYLES["goal_field"])
@@ -461,7 +464,10 @@ class MainWindow(QMainWindow):
         self.goal_field.textChanged.connect(lambda: self.convert_logical_symbols_generic(self.goal_field))
         goal_layout.addWidget(self.goal_field, 1)
 
-        self.goal_justification_field = FocusTrackingLineEdit(focus_callback=self.on_justification_focus)
+        self.goal_justification_field = FocusTrackingLineEdit(
+            focus_callback=self.on_justification_focus,
+            ctrl_enter_callback=self._on_ctrl_enter_line_edit,
+        )
         self.goal_justification_field.setFixedWidth(config.JUSTIFICATION_FIELD_WIDTH)
         self.goal_justification_field.setPlaceholderText("Rule")
         self.goal_justification_field.setStyleSheet(config.STYLES["justification_field"])
@@ -779,7 +785,10 @@ class MainWindow(QMainWindow):
             row_layout.addWidget(spacer)
             
             # Create edit field using FocusTrackingLineEdit
-            field = FocusTrackingLineEdit(focus_callback=self.on_field_focus)
+            field = FocusTrackingLineEdit(
+                focus_callback=self.on_field_focus,
+                ctrl_enter_callback=self._on_ctrl_enter_line_edit,
+            )
             field.setFocusPolicy(Qt.StrongFocus)
             field.setPlaceholderText(f"Line {line_number}: Enter subproof statement")
             field.setMinimumHeight(config.PROOF_ROW_HEIGHT)
@@ -788,7 +797,10 @@ class MainWindow(QMainWindow):
             row_layout.addWidget(field, 1)
             
             # Create justification field
-            justification_field = FocusTrackingLineEdit(focus_callback=self.on_justification_focus)
+            justification_field = FocusTrackingLineEdit(
+                focus_callback=self.on_justification_focus,
+                ctrl_enter_callback=self._on_ctrl_enter_line_edit,
+            )
             justification_field.setFixedWidth(config.JUSTIFICATION_FIELD_WIDTH)
             justification_field.setPlaceholderText("Rule")
             justification_field.setStyleSheet(config.STYLES["justification_field"])
@@ -875,7 +887,10 @@ class MainWindow(QMainWindow):
                 row_layout.addWidget(spacer)
             
             # Create edit field using FocusTrackingLineEdit
-            field = FocusTrackingLineEdit(focus_callback=self.on_field_focus)
+            field = FocusTrackingLineEdit(
+                focus_callback=self.on_field_focus,
+                ctrl_enter_callback=self._on_ctrl_enter_line_edit,
+            )
             field.setFocusPolicy(Qt.StrongFocus)
             field.setPlaceholderText(f"Line {line_number}: Enter statement")
             field.setMinimumHeight(config.PROOF_ROW_HEIGHT)
@@ -885,7 +900,10 @@ class MainWindow(QMainWindow):
             self.edit_fields.append(field)
             
             # Create justification field
-            justification_field = FocusTrackingLineEdit(focus_callback=self.on_justification_focus)
+            justification_field = FocusTrackingLineEdit(
+                focus_callback=self.on_justification_focus,
+                ctrl_enter_callback=self._on_ctrl_enter_line_edit,
+            )
             justification_field.setFixedWidth(config.JUSTIFICATION_FIELD_WIDTH)
             justification_field.setPlaceholderText("Rule")
             justification_field.setStyleSheet(config.STYLES["justification_field"])
@@ -1468,7 +1486,10 @@ class MainWindow(QMainWindow):
             row_layout.addWidget(spacer)
             
             # Create edit field using FocusTrackingLineEdit
-            field = FocusTrackingLineEdit(focus_callback=self.on_field_focus)
+            field = FocusTrackingLineEdit(
+                focus_callback=self.on_field_focus,
+                ctrl_enter_callback=self._on_ctrl_enter_line_edit,
+            )
             field.setFocusPolicy(Qt.StrongFocus)
             field.setPlaceholderText(f"Line {line_number}: Enter statement")
             field.setMinimumHeight(config.PROOF_ROW_HEIGHT)
@@ -1478,7 +1499,10 @@ class MainWindow(QMainWindow):
             self.edit_fields.append(field)
             
             # Create justification field
-            justification_field = FocusTrackingLineEdit(focus_callback=self.on_justification_focus)
+            justification_field = FocusTrackingLineEdit(
+                focus_callback=self.on_justification_focus,
+                ctrl_enter_callback=self._on_ctrl_enter_line_edit,
+            )
             justification_field.setFixedWidth(config.JUSTIFICATION_FIELD_WIDTH)
             justification_field.setPlaceholderText("Rule")
             justification_field.setStyleSheet(config.STYLES["justification_field"])
@@ -1780,7 +1804,10 @@ class MainWindow(QMainWindow):
             row_layout.addWidget(fresh_constant_combo)
 
         # Create edit field
-        field = FocusTrackingLineEdit(focus_callback=self.on_field_focus)
+        field = FocusTrackingLineEdit(
+            focus_callback=self.on_field_focus,
+            ctrl_enter_callback=self._on_ctrl_enter_line_edit,
+        )
         field.setFocusPolicy(Qt.StrongFocus)
         field.setPlaceholderText(statement_placeholder(proof_line.line_type, proof_line.line_number))
         field.setMinimumHeight(config.PROOF_ROW_HEIGHT)
@@ -1791,7 +1818,10 @@ class MainWindow(QMainWindow):
         # Create justification field (only for inferred lines; assumptions need no rule)
         justification_field = None
         if proof_line.line_type == "inferred":
-            justification_field = FocusTrackingLineEdit(focus_callback=self.on_justification_focus)
+            justification_field = FocusTrackingLineEdit(
+                focus_callback=self.on_justification_focus,
+                ctrl_enter_callback=self._on_ctrl_enter_line_edit,
+            )
             justification_field.setFixedWidth(config.JUSTIFICATION_FIELD_WIDTH)
             justification_field.setPlaceholderText("Rule")
             justification_field.setStyleSheet(config.STYLES["justification_field"])
@@ -2229,6 +2259,33 @@ class MainWindow(QMainWindow):
             if ui.get("field") is field:
                 return line
         return None
+
+    def _proof_line_for_ui_field(self, field):
+        """Map a statement or justification QLineEdit to its ProofLine, if any."""
+        for line, ui in self.line_ui_map.items():
+            if ui.get("field") is field or ui.get("justification_field") is field:
+                return line
+        return None
+
+    def _on_ctrl_enter_line_edit(self, field):
+        """Ctrl+Enter: same as clicking the per-line status control (or goal status)."""
+        if getattr(self, "goal_field", None) is field or getattr(
+            self, "goal_justification_field", None
+        ) is field:
+            self.evaluate_goal_only()
+            return
+        self.sync_proof_with_ui()
+        pl = self._proof_line_for_ui_field(field)
+        if pl is None and field in self.edit_fields:
+            idx = self.edit_fields.index(field)
+            if 0 <= idx < len(self.proof.lines):
+                pl = self.proof.lines[idx]
+        if pl is None and field in getattr(self, "justification_fields", []):
+            idx = self.justification_fields.index(field)
+            if 0 <= idx < len(self.proof.lines):
+                pl = self.proof.lines[idx]
+        if pl is not None and pl.line_type == "inferred":
+            self.evaluate_single_proof_line(pl)
 
     def _evaluate_line_for_statement_field(self, field):
         self.sync_proof_with_ui()

@@ -12,7 +12,7 @@ Version: 0.1
 
 # Application Configuration
 APP_NAME = "Fitch Proof Checker"
-APP_VERSION = "0.1"
+APP_VERSION = "0.2"
 APP_AUTHOR = "Thomas Ewender"
 APP_DESCRIPTION = "A PyQt5-based application for checking Fitch-style natural deduction proofs"
 
