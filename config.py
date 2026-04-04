@@ -37,9 +37,9 @@ INFERRED_SECTION_SCROLL_MIN_HEIGHT = 140
 BUTTON_SIZE_SMALL = (30, 30)
 BUTTON_SIZE_MEDIUM = (35, 35)
 BUTTON_SIZE_LARGE = (40, 40)
-# Thin gap between inferred rows; + uses opacity (never hide) so layout does not jump
-INFERRED_BETWEEN_STRIP_HEIGHT = 12
-INFERRED_BETWEEN_PLUS_SIZE = (10, 10)
+# Between inferred rows: fixed height; icons sized to fit (no vertical layout jump on hover).
+INFERRED_BETWEEN_STRIP_HEIGHT = 16
+INFERRED_BETWEEN_ICON_SIZE = (16, 16)
 
 # Field Sizes
 LINE_LABEL_SIZE = (40, 32)
@@ -356,6 +356,90 @@ STYLES = {
         }}
         QPushButton:hover {{
             background-color: {COLORS['primary_hover']};
+        }}
+    """,
+
+    'inferred_between_icon_add': f"""
+        QPushButton {{
+            background-color: {COLORS['primary']};
+            color: {COLORS['text_light']};
+            border: none;
+            border-radius: 8px;
+            font-weight: bold;
+            font-size: 11px;
+            padding: 0px;
+            min-width: 16px;
+            max-width: 16px;
+            min-height: 16px;
+            max-height: 16px;
+        }}
+        QPushButton:hover {{
+            background-color: {COLORS['primary_hover']};
+        }}
+    """,
+
+    'inferred_between_icon_subproof': f"""
+        QPushButton {{
+            background-color: {COLORS['subproof']};
+            color: {COLORS['text_light']};
+            border: none;
+            border-radius: 8px;
+            font-weight: bold;
+            font-size: 10px;
+            padding: 0px;
+            min-width: 16px;
+            max-width: 16px;
+            min-height: 16px;
+            max-height: 16px;
+        }}
+        QPushButton:hover {{
+            background-color: {COLORS['subproof_hover']};
+        }}
+    """,
+
+    'inferred_between_icon_finish_line': f"""
+        QPushButton {{
+            background-color: {COLORS['warning']};
+            color: {COLORS['text_light']};
+            border: none;
+            border-radius: 8px;
+            font-weight: bold;
+            font-size: 7px;
+            padding: 0px;
+            min-width: 16px;
+            max-width: 16px;
+            min-height: 16px;
+            max-height: 16px;
+        }}
+        QPushButton:hover {{
+            background-color: {COLORS['warning_hover']};
+        }}
+    """,
+
+    'inferred_between_icon_finish_new': f"""
+        QPushButton {{
+            background-color: {COLORS['danger']};
+            color: {COLORS['text_light']};
+            border: none;
+            border-radius: 8px;
+            font-weight: bold;
+            font-size: 6px;
+            padding: 0px;
+            min-width: 16px;
+            max-width: 16px;
+            min-height: 16px;
+            max-height: 16px;
+        }}
+        QPushButton:hover {{
+            background-color: {COLORS['danger_hover']};
+        }}
+    """,
+
+    'inferred_between_bar': f"""
+        QWidget {{
+            background-color: {COLORS['background_light']};
+            border: 1px solid {COLORS['border_light']};
+            border-radius: 6px;
         }}
     """,
     

@@ -97,39 +97,132 @@ def shift_line_numbers_down_after_delete(text: str, deleted_line_numbers) -> str
 
 
 class InferredBetweenStrip(QWidget):
-    """Thin hover zone between two inferred rows; shows '+' to insert a line in between."""
+    """Between inferred rows: thin bar over statement + rule fields with the same actions as the toolbar icons."""
 
     def __init__(self, main_window, after_index: int):
         super().__init__()
         self._main_window = main_window
         self._after_index = after_index
         self.setFixedHeight(config.INFERRED_BETWEEN_STRIP_HEIGHT)
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(0)
-        self._btn = QPushButton("+")
-        self._btn.setFixedSize(*config.INFERRED_BETWEEN_PLUS_SIZE)
-        self._btn.setStyleSheet(config.STYLES["add_button_inferred_between"])
-        self._btn.setToolTip("Insert inferred sentence here")
-        self._btn_opacity = QGraphicsOpacityEffect(self._btn)
-        self._btn.setGraphicsEffect(self._btn_opacity)
-        self._btn_opacity.setOpacity(0.0)
-        self._btn.setEnabled(False)
-        self._btn.clicked.connect(
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setAutoFillBackground(False)
+        # Side regions are layout-only; do not paint a strip across the full row width.
+        self.setStyleSheet(
+            "QWidget { background-color: transparent; border: none; }"
+        )
+
+        root = QHBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        _invisible = "QWidget { background-color: transparent; border: none; }"
+        self._left_spacer = QWidget()
+        self._left_spacer.setFixedWidth(0)
+        self._left_spacer.setAutoFillBackground(False)
+        self._left_spacer.setStyleSheet(_invisible)
+        root.addWidget(self._left_spacer)
+
+        self._center = QWidget()
+        self._center.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self._center.setFixedHeight(config.INFERRED_BETWEEN_STRIP_HEIGHT)
+        self._center.setAutoFillBackground(False)
+        cl = QHBoxLayout(self._center)
+        cl.setContentsMargins(4, 0, 4, 0)
+        cl.setSpacing(4)
+
+        sz = config.INFERRED_BETWEEN_ICON_SIZE
+        self._btn_add = QPushButton("+")
+        self._btn_add.setFixedSize(*sz)
+        self._btn_add.setStyleSheet(config.STYLES["inferred_between_icon_add"])
+        self._btn_add.setToolTip("Insert inferred sentence after the line above")
+        self._btn_add.clicked.connect(
             lambda: self._main_window.insert_inferred_line_between(self._after_index)
         )
-        lay.addStretch()
-        lay.addWidget(self._btn)
-        lay.addStretch()
+
+        self._btn_sub = QPushButton("⊢")
+        self._btn_sub.setFixedSize(*sz)
+        self._btn_sub.setStyleSheet(config.STYLES["inferred_between_icon_subproof"])
+        self._btn_sub.setToolTip("New subproof after the line above")
+        self._btn_sub.clicked.connect(
+            lambda: self._main_window.insert_subproof_between(self._after_index)
+        )
+
+        self._btn_finish_line = QPushButton("⊣+")
+        self._btn_finish_line.setFixedSize(*sz)
+        self._btn_finish_line.setStyleSheet(config.STYLES["inferred_between_icon_finish_line"])
+        self._btn_finish_line.setToolTip("Finish current subproof, add line at outer level")
+        self._btn_finish_line.clicked.connect(
+            lambda: self._main_window.finish_subproof_add_line_at_between(self._after_index)
+        )
+
+        self._btn_finish_new = QPushButton("⊣⊢")
+        self._btn_finish_new.setFixedSize(*sz)
+        self._btn_finish_new.setStyleSheet(config.STYLES["inferred_between_icon_finish_new"])
+        self._btn_finish_new.setToolTip("Finish current subproof, start another subproof")
+        self._btn_finish_new.clicked.connect(
+            lambda: self._main_window.finish_subproof_start_new_at_between(self._after_index)
+        )
+
+        cl.addWidget(self._btn_add)
+        cl.addWidget(self._btn_sub)
+        cl.addWidget(self._btn_finish_line)
+        cl.addWidget(self._btn_finish_new)
+        cl.addStretch(1)
+
+        self._center_opacity = QGraphicsOpacityEffect(self._center)
+        self._center.setGraphicsEffect(self._center_opacity)
+        self._center_opacity.setOpacity(0.0)
+        self._center.setStyleSheet("")
+
+        root.addWidget(self._center, 1)
+
+        self._right_spacer = QWidget()
+        self._right_spacer.setFixedWidth(0)
+        self._right_spacer.setAutoFillBackground(False)
+        self._right_spacer.setStyleSheet(_invisible)
+        root.addWidget(self._right_spacer)
+
+        self.refresh_geometry()
+
+    def refresh_geometry(self):
+        mw = self._main_window
+        lines = mw.proof.lines
+        i = self._after_index
+        if i < 0 or i >= len(lines):
+            return
+        ref = lines[i + 1] if i + 1 < len(lines) else lines[i]
+        self._left_spacer.setFixedWidth(mw._inferred_row_left_offset_to_statement_px(ref))
+        self._right_spacer.setFixedWidth(mw._inferred_row_right_chrome_px(ref))
+        anchor = lines[i]
+        show_finish = mw.proof.get_subproof_for_line(anchor.line_number) is not None
+        self._btn_finish_line.setVisible(show_finish)
+        self._btn_finish_new.setVisible(show_finish)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.refresh_geometry()
 
     def enterEvent(self, event):
-        self._btn_opacity.setOpacity(1.0)
-        self._btn.setEnabled(True)
+        self._center.setStyleSheet(config.STYLES["inferred_between_bar"])
+        self._center_opacity.setOpacity(1.0)
+        mw = self._main_window
+        can = len(mw.proof.lines) < mw.max_fields
+        self._btn_add.setEnabled(can)
+        self._btn_sub.setEnabled(can)
+        self._btn_finish_line.setEnabled(can and self._btn_finish_line.isVisible())
+        self._btn_finish_new.setEnabled(can and self._btn_finish_new.isVisible())
         super().enterEvent(event)
 
     def leaveEvent(self, event):
-        self._btn_opacity.setOpacity(0.0)
-        self._btn.setEnabled(False)
+        self._center_opacity.setOpacity(0.0)
+        self._center.setStyleSheet("")
+        for b in (
+            self._btn_add,
+            self._btn_sub,
+            self._btn_finish_line,
+            self._btn_finish_new,
+        ):
+            b.setEnabled(False)
         super().leaveEvent(event)
 
 
@@ -1792,6 +1885,30 @@ class MainWindow(QMainWindow):
                 strip = InferredBetweenStrip(self, i)
                 self._between_strip_widgets.append(strip)
                 self.edit_fields_container.addWidget(strip)
+                strip.refresh_geometry()
+
+    def _inferred_row_left_offset_to_statement_px(self, proof_line):
+        """Horizontal offset from row start to the left edge of the statement field (matches QHBoxLayout spacing)."""
+        row_sp = 6
+        w = config.LINE_LABEL_SIZE[0] + row_sp + config.FITCH_BAR_WIDTH
+        lv = proof_line.get_indentation_level()
+        if lv > 0:
+            w += row_sp + config.INDENTATION_WIDTH * lv
+        if proof_line.line_type == "subproof_start":
+            w += row_sp + config.FRESH_CONSTANT_COMBO_WIDTH
+        w += row_sp
+        return w
+
+    def _inferred_row_right_chrome_px(self, proof_line):
+        """Width from the right edge of the rule field to the end of the row (result + clear only).
+
+        The between-row bar spans statement + justification; this is the tail after the rule field.
+        """
+        row_sp = 6
+        w = row_sp + config.BUTTON_SIZE_MEDIUM[0]
+        if proof_line.line_type == "inferred":
+            w += row_sp + config.RESULT_LABEL_SIZE[0]
+        return w
 
     def _bump_justifications_after_threshold(self, threshold: int):
         """After inserting a line after global line number `threshold`, bump citation integers > threshold."""
@@ -1870,6 +1987,42 @@ class MainWindow(QMainWindow):
         self.update_tab_order()
         self.update_add_button_state()
         self._focus_statement_field(ui.get("field"))
+
+    def insert_subproof_between(self, after_index: int):
+        """Start a new subproof after proof.lines[after_index] (between that line and the next)."""
+        if len(self.proof.lines) >= self.max_fields:
+            return
+        if after_index < 0 or after_index >= len(self.proof.lines) - 1:
+            return
+        self.sync_proof_with_ui()
+        threshold = self.proof.lines[after_index].line_number
+        self._bump_justifications_after_threshold(threshold)
+        self.sync_proof_with_ui()
+        self.add_subproof_new(insert_after_line=threshold)
+
+    def finish_subproof_add_line_at_between(self, after_index: int):
+        """Match toolbar ⊣+: close innermost subproof containing the line above the gap, then add a line."""
+        if after_index < 0 or after_index >= len(self.proof.lines):
+            return
+        self.sync_proof_with_ui()
+        anchor = self.proof.lines[after_index]
+        sp = self.proof.get_subproof_for_line(anchor.line_number)
+        if sp is None:
+            return
+        self.proof.current_subproof = sp
+        self.finish_subproof_add_line()
+
+    def finish_subproof_start_new_at_between(self, after_index: int):
+        """Match toolbar ⊣⊢: close innermost subproof containing the line above the gap, then start a new subproof."""
+        if after_index < 0 or after_index >= len(self.proof.lines):
+            return
+        self.sync_proof_with_ui()
+        anchor = self.proof.lines[after_index]
+        sp = self.proof.get_subproof_for_line(anchor.line_number)
+        if sp is None:
+            return
+        self.proof.current_subproof = sp
+        self.finish_subproof_start_new()
 
     def remove_proof_line(self, proof_line):
         """Remove a proof line and its UI elements"""
