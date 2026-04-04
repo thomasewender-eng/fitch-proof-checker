@@ -293,6 +293,13 @@ STYLES = {
             background-color: {COLORS['border_light']};
         }}
     """,
+
+    # Subproof indent strip (same fill as the per-line X button so the row reads as one band).
+    'subproof_indent_spacer': f"""
+        QWidget {{
+            background-color: {COLORS['border']};
+        }}
+    """,
     
     'result_label': f"""
         background-color: {COLORS['background_input']};

@@ -27,7 +27,6 @@ from proof_model import Proof
 from proof_validation_service import ProofValidationService
 from ui_components import ClickableResultLabel, FocusTrackingLineEdit
 from ui_styles import (
-    TRANSPARENT_STYLE,
     line_label_style,
     result_visual,
     statement_placeholder,
@@ -668,7 +667,7 @@ class MainWindow(QMainWindow):
             # Add indentation spacer for subproof
             spacer = QWidget()
             spacer.setFixedWidth(config.INDENTATION_WIDTH * (self.current_subproof_level + 1))
-            spacer.setStyleSheet(TRANSPARENT_STYLE)
+            self._apply_subproof_indent_spacer_style(spacer)
             row_layout.addWidget(spacer)
             
             # Create edit field using FocusTrackingLineEdit
@@ -764,7 +763,7 @@ class MainWindow(QMainWindow):
             if self.current_subproof_level > 0:
                 spacer = QWidget()
                 spacer.setFixedWidth(config.INDENTATION_WIDTH * self.current_subproof_level)
-                spacer.setStyleSheet(TRANSPARENT_STYLE)
+                self._apply_subproof_indent_spacer_style(spacer)
                 row_layout.addWidget(spacer)
             
             # Create edit field using FocusTrackingLineEdit
@@ -1357,7 +1356,7 @@ class MainWindow(QMainWindow):
             # Add indentation for current subproof level
             spacer = QWidget()
             spacer.setFixedWidth(config.INDENTATION_WIDTH * self.current_subproof_level)
-            spacer.setStyleSheet(TRANSPARENT_STYLE)
+            self._apply_subproof_indent_spacer_style(spacer)
             row_layout.addWidget(spacer)
             
             # Create edit field using FocusTrackingLineEdit
@@ -1625,6 +1624,10 @@ class MainWindow(QMainWindow):
         bar.setStyleSheet(config.STYLES["fitch_vertical_bar"])
         return bar
 
+    def _apply_subproof_indent_spacer_style(self, spacer):
+        spacer.setMinimumHeight(config.PROOF_ROW_HEIGHT)
+        spacer.setStyleSheet(config.STYLES["subproof_indent_spacer"])
+
     def create_ui_for_proof_line(
         self, proof_line, insert_position=None, defer_inferred_row_layout=False
     ):
@@ -1646,7 +1649,7 @@ class MainWindow(QMainWindow):
         if indentation_level > 0:
             spacer = QWidget()
             spacer.setFixedWidth(config.INDENTATION_WIDTH * indentation_level)
-            spacer.setStyleSheet(TRANSPARENT_STYLE)
+            self._apply_subproof_indent_spacer_style(spacer)
             row_layout.addWidget(spacer)
 
         fresh_constant_combo = None
