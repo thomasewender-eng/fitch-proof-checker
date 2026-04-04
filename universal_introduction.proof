@@ -1,0 +1,63 @@
+{
+  "format_version": 2,
+  "premises": [
+    {
+      "line_number": 1,
+      "statement": "∀x(Cube(x) → Small(x))",
+      "justification": "premise",
+      "line_type": "premise"
+    },
+    {
+      "line_number": 2,
+      "statement": "∀z(Small(z) → Tet(z))",
+      "justification": "premise",
+      "line_type": "premise"
+    }
+  ],
+  "lines": [
+    {
+      "line_number": 3,
+      "statement": "Cube(d)",
+      "justification": "",
+      "line_type": "subproof_start",
+      "parent_subproof_start_line": null,
+      "fresh_constant": "d",
+      "subproof": {
+        "depth": 0,
+        "parent_subproof": null
+      }
+    },
+    {
+      "line_number": 4,
+      "statement": "(Cube(d)→Small(d))",
+      "justification": "",
+      "line_type": "inferred",
+      "parent_subproof_start_line": 3
+    },
+    {
+      "line_number": 5,
+      "statement": "Small(d)",
+      "justification": "",
+      "line_type": "inferred",
+      "parent_subproof_start_line": 3
+    },
+    {
+      "line_number": 6,
+      "statement": "Small(d) → Tet(d)",
+      "justification": "",
+      "line_type": "inferred",
+      "parent_subproof_start_line": 3
+    },
+    {
+      "line_number": 7,
+      "statement": "Tet(d)",
+      "justification": "",
+      "line_type": "inferred",
+      "parent_subproof_start_line": 3
+    }
+  ],
+  "goal": {
+    "statement": "∀x(Cube(x)→Tet(x))",
+    "justification": "∀I3-7"
+  }
+}

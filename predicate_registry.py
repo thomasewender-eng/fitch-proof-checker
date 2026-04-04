@@ -1,11 +1,15 @@
 # predicate_registry.py
 
 class PredicateRegistry:
-    """Central registry for all supported predicates in Tarski's World"""
-    
+    """Central registry for predicates (Tarski's World + generic FOL scheme letters)."""
+
     def __init__(self):
         # Define all predicates with their arity (number of arguments)
         self._predicates = {
+            # Generic unary predicates (proof checking; not interpreted in Tarski worlds)
+            'P': 1,
+            'Q': 1,
+            'R': 1,
             'Cube': 1, 'Tet': 1, 'Dodec': 1,
             'Small': 1, 'Medium': 1, 'Large': 1,
             'LeftOf': 2, 'RightOf': 2, 'FrontOf': 2, 'BackOf': 2,

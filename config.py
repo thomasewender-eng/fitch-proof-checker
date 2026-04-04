@@ -44,6 +44,7 @@ INFERRED_BETWEEN_PLUS_SIZE = (10, 10)
 # Field Sizes
 LINE_LABEL_SIZE = (40, 32)
 JUSTIFICATION_FIELD_WIDTH = 120
+FRESH_CONSTANT_COMBO_WIDTH = 48  # ∀I fresh-name combo on subproof start
 RESULT_LABEL_SIZE = (32, 32)
 
 # Indentation

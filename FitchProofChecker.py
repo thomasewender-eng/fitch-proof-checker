@@ -9,6 +9,7 @@ from PyQt5.QtWidgets import (
     QGridLayout,
     QLabel,
     QLineEdit,
+    QComboBox,
     QFileDialog,
     QMessageBox,
     QGraphicsOpacityEffect,
@@ -22,7 +23,7 @@ import PyQt5.QtCore as QtCore
 import config
 from predicate_parser import PredicateParser
 from predicate_registry import predicate_registry
-from proof_model import Proof, ProofLine, Subproof
+from proof_model import Proof
 from proof_validation_service import ProofValidationService
 from ui_components import ClickableResultLabel, FocusTrackingLineEdit
 from ui_styles import (
@@ -35,6 +36,19 @@ from validation_states import ERROR_STATE, INVALID_STATE, PENDING_STATE, VALID_S
 import math
 import json
 import re
+
+
+def _is_legacy_flat_proof_json(data):
+    """Pre-structure save format: only line1, line2, … keys (inferred text only)."""
+    if not isinstance(data, dict):
+        return False
+    if data.get("premises") is not None or data.get("lines") is not None:
+        return False
+    return any(
+        isinstance(k, str) and k.startswith("line") and k[4:].isdigit()
+        for k in data
+    )
+
 
 """
 Fitch Proof Checker
@@ -514,8 +528,10 @@ class MainWindow(QMainWindow):
                 )
             if rule == "∀I":
                 button.setToolTip(
-                    "Universal introduction — textbook rule: conclude ∀x φ from a subproof with a fresh "
-                    "name; proof checking for ∀I is not implemented yet in this app."
+                    "Universal introduction — set a fresh name (a-f) on the subproof start. Ordinary: leave the "
+                    "assumption field blank, prove φ(c), conclude ∀v φ(v). General conditional: put the antecedent "
+                    "P(c) on the same line as the fresh name, prove Q(c) inside the subproof, conclude ∀v(P(v)→Q(v)); "
+                    "cite the subproof range (e.g. ∀I 3-9). Blank fresh-name when the subproof is not for ∀I."
                 )
             if rule == "∀E":
                 button.setToolTip(
@@ -1475,10 +1491,14 @@ class MainWindow(QMainWindow):
             if not field:
                 continue
             jf = ui.get("justification_field")
+            combo = ui.get("fresh_constant_combo")
+            first_widget = combo if combo is not None else field
             if prev is not None:
-                self._safe_set_tab_order(prev, field)
+                self._safe_set_tab_order(prev, first_widget)
             elif self.premise_fields:
-                self._safe_set_tab_order(self.premise_fields[-1], field)
+                self._safe_set_tab_order(self.premise_fields[-1], first_widget)
+            if combo is not None:
+                self._safe_set_tab_order(combo, field)
             prev = field
             if jf:
                 self._safe_set_tab_order(field, jf)
@@ -1628,7 +1648,26 @@ class MainWindow(QMainWindow):
             spacer.setFixedWidth(config.INDENTATION_WIDTH * indentation_level)
             spacer.setStyleSheet(TRANSPARENT_STYLE)
             row_layout.addWidget(spacer)
-        
+
+        fresh_constant_combo = None
+        if proof_line.line_type == "subproof_start":
+            fresh_constant_combo = QComboBox()
+            fresh_constant_combo.setToolTip(
+                "Fresh name for ∀I (a-f). For a general conditional, enter the antecedent P(c) in the statement "
+                "field on this same line. Leave blank for subproofs used only with ¬I, →I, nested ∀I shells, etc."
+            )
+            fresh_constant_combo.addItem("", "")
+            for _c in "abcdef":
+                fresh_constant_combo.addItem(_c, _c)
+            fc = (getattr(proof_line, "fresh_constant", None) or "").strip()
+            # Do not use `fc in "abcdef"` — in Python `"" in "abcdef"` is True, which wrongly selected "a".
+            if len(fc) == 1 and fc in "abcdef":
+                fresh_constant_combo.setCurrentIndex("abcdef".index(fc) + 1)
+            else:
+                fresh_constant_combo.setCurrentIndex(0)
+            fresh_constant_combo.setFixedWidth(config.FRESH_CONSTANT_COMBO_WIDTH)
+            row_layout.addWidget(fresh_constant_combo)
+
         # Create edit field
         field = FocusTrackingLineEdit(focus_callback=self.on_field_focus)
         field.setFocusPolicy(Qt.StrongFocus)
@@ -1679,7 +1718,8 @@ class MainWindow(QMainWindow):
             'line_label': line_label,
             'result_label': result_label,
             'clear_button': clear_button,
-            'row_layout': row_layout
+            'row_layout': row_layout,
+            'fresh_constant_combo': fresh_constant_combo,
         }
         self._register_line_ui(proof_line, ui_elements)
         
@@ -2097,6 +2137,12 @@ class MainWindow(QMainWindow):
                 elif line.line_type == "subproof_start":
                     # Assumption rows intentionally have no rule field.
                     line.justification = ""
+                if line.line_type == "subproof_start":
+                    combo = line_ui.get("fresh_constant_combo")
+                    if combo is not None:
+                        data = combo.currentData()
+                        s = (data or "").strip() if isinstance(data, str) else ""
+                        line.fresh_constant = s if s else None
 
     def insert_rule(self, rule):
         """Insert Fitch rule into the focused justification field"""
@@ -2202,7 +2248,7 @@ class MainWindow(QMainWindow):
             field.setFocus()
 
     def save_proof(self):
-        """Save the current proof to a file"""
+        """Save premises, inferred lines (with justifications), subproof structure, and goal."""
         filename, _ = QFileDialog.getSaveFileName(
             self, 
             "Save Proof", 
@@ -2214,20 +2260,30 @@ class MainWindow(QMainWindow):
             if not filename.endswith('.proof') and not filename.endswith('.json'):
                 filename += '.proof'
             
-            # Collect current proof lines from all fields
-            proof_lines = {}
-            for i, field in enumerate(self.edit_fields):
-                proof_lines[f"line{i+1}"] = field.text()
-            
             try:
-                with open(filename, 'w') as f:
-                    json.dump(proof_lines, f, indent=2)
+                self.sync_proof_with_ui()
+                proof_data = self.proof.export_to_json()
+                proof_data["goal"] = {
+                    "statement": (
+                        self.goal_field.text().strip()
+                        if hasattr(self, "goal_field") and self.goal_field is not None
+                        else ""
+                    ),
+                    "justification": (
+                        self.goal_justification_field.text().strip()
+                        if hasattr(self, "goal_justification_field")
+                        and self.goal_justification_field is not None
+                        else ""
+                    ),
+                }
+                with open(filename, "w", encoding="utf-8") as f:
+                    json.dump(proof_data, f, indent=2, ensure_ascii=False)
                 QMessageBox.information(self, "Success", f"Proof saved to {filename}")
             except Exception as e:
                 QMessageBox.critical(self, "Error", f"Failed to save proof: {str(e)}")
 
     def load_proof(self):
-        """Load a proof from a file"""
+        """Load proof from JSON (full structure) or legacy line1, line2, … format."""
         filename, _ = QFileDialog.getOpenFileName(
             self, 
             "Load Proof", 
@@ -2237,17 +2293,62 @@ class MainWindow(QMainWindow):
         
         if filename:
             try:
-                with open(filename, 'r') as f:
-                    proof_lines = json.load(f)
-                
-                # Clear existing fields and add new ones based on loaded proof
-                self.clear_edit_fields()
-                n_lines = len(proof_lines)
-                for i in range(n_lines):
-                    self.add_edit_field_new(focus_new=(n_lines > 0 and i == n_lines - 1))
-                    if i < len(self.edit_fields):
-                        self.edit_fields[i].setText(proof_lines.get(f"line{i+1}", ""))
+                with open(filename, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+            except Exception as e:
+                QMessageBox.critical(self, "Error", f"Failed to load proof: {str(e)}")
+                return
 
+            if _is_legacy_flat_proof_json(data):
+                try:
+                    self.clear_edit_fields()
+                    keys = sorted(
+                        (k for k in data if isinstance(k, str) and k.startswith("line") and k[4:].isdigit()),
+                        key=lambda x: int(x[4:]),
+                    )
+                    n_lines = len(keys)
+                    for i in range(n_lines):
+                        self.add_edit_field_new(focus_new=(n_lines > 0 and i == n_lines - 1))
+                        if i < len(self.edit_fields):
+                            self.edit_fields[i].setText(str(data.get(keys[i], "") or ""))
+                    self._reset_check_proof_button_style()
+                    QMessageBox.information(self, "Success", f"Proof loaded from {filename}")
+                except Exception as e:
+                    QMessageBox.critical(self, "Error", f"Failed to load proof: {str(e)}")
+                return
+
+            try:
+                self.clear_edit_fields()
+                self.proof.import_from_json(data)
+                for i, premise in enumerate(self.proof.premises):
+                    self.create_ui_for_proof_line(premise, insert_position=i)
+                    ui = self._get_line_ui(premise)
+                    fld = ui.get("field")
+                    if fld is not None:
+                        fld.setText(premise.statement or "")
+                for i, pline in enumerate(self.proof.lines):
+                    self.create_ui_for_proof_line(
+                        pline, insert_position=i, defer_inferred_row_layout=True
+                    )
+                    ui = self._get_line_ui(pline)
+                    fld = ui.get("field")
+                    if fld is not None:
+                        fld.setText(pline.statement or "")
+                    jf = ui.get("justification_field")
+                    if jf is not None:
+                        jf.setText(pline.justification or "")
+                self.refresh_inferred_section_layout()
+                self.update_all_ui_line_numbers()
+                if hasattr(self, "add_field_button"):
+                    self.update_subproof_buttons()
+                self.update_tab_order()
+                self.update_add_button_state()
+                g = data.get("goal") if isinstance(data, dict) else None
+                if isinstance(g, dict):
+                    if hasattr(self, "goal_field") and self.goal_field is not None:
+                        self.goal_field.setText(g.get("statement", "") or "")
+                    if hasattr(self, "goal_justification_field") and self.goal_justification_field is not None:
+                        self.goal_justification_field.setText(g.get("justification", "") or "")
                 self._reset_check_proof_button_style()
                 QMessageBox.information(self, "Success", f"Proof loaded from {filename}")
             except Exception as e:

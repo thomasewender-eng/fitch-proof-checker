@@ -38,4 +38,6 @@ def statement_placeholder(line_type, line_number):
     """Return the correct placeholder text for a proof line."""
     if line_type == "premise":
         return f"Line {line_number}: Enter premise"
+    if line_type == "subproof_start":
+        return f"Line {line_number}: Assumption (optional; general conditional ∀I: P(c) with fresh c)"
     return f"Line {line_number}: Enter statement"

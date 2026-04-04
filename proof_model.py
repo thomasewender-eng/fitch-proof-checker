@@ -9,11 +9,19 @@ Validation logic is delegated to `proof_validation.ProofValidator`.
 class ProofLine:
     """Represents a single line in a Fitch proof."""
 
-    def __init__(self, line_number, statement, justification, line_type="inferred"):
+    def __init__(
+        self,
+        line_number,
+        statement,
+        justification,
+        line_type="inferred",
+        fresh_constant=None,
+    ):
         self.line_number = line_number
         self.statement = statement
         self.justification = justification
         self.line_type = line_type  # "premise", "inferred", "subproof_start"
+        self.fresh_constant = fresh_constant  # subproof_start: optional arbitrary name (a-f, …) for ∀I
         self.parent_subproof = None  # Reference to containing subproof
 
     def __str__(self):
@@ -106,6 +114,17 @@ class Proof:
         self.next_line_number += 1
         return line
 
+    def _attach_inferred_in_subproof(self, subproof, line, prev_line):
+        """Place `line` in `subproof.lines` right after `prev_line` (subproof start or a line in the subproof)."""
+        line.parent_subproof = subproof
+        if prev_line is subproof.start_line:
+            subproof.lines.insert(0, line)
+        elif prev_line in subproof.lines:
+            idx = subproof.lines.index(prev_line)
+            subproof.lines.insert(idx + 1, line)
+        else:
+            subproof.lines.append(line)
+
     def add_line(self, statement, justification, insert_after=None):
         line = ProofLine(self.next_line_number, statement, justification, "inferred")
         if insert_after is None:
@@ -117,12 +136,35 @@ class Proof:
             else:
                 self.lines.append(line)
 
-        if self.current_subproof:
-            self.current_subproof.add_line(line)
+        prev = self.get_line_by_number(insert_after) if insert_after is not None else None
+        target_subproof = None
+
+        if self.current_subproof is not None:
+            target_subproof = self.current_subproof
+        elif prev is not None:
+            if prev.line_type == "subproof_start" and getattr(prev, "subproof", None):
+                target_subproof = prev.subproof
+            elif prev.parent_subproof is not None:
+                target_subproof = prev.parent_subproof
+
+        if target_subproof is None:
+            line.parent_subproof = None
+        elif insert_after is None:
+            line.parent_subproof = target_subproof
+            target_subproof.lines.append(line)
+        elif prev is None:
+            line.parent_subproof = target_subproof
+            target_subproof.lines.append(line)
+        elif prev is target_subproof.start_line or prev in target_subproof.lines:
+            self._attach_inferred_in_subproof(target_subproof, line, prev)
+        else:
+            line.parent_subproof = target_subproof
+            target_subproof.lines.append(line)
+
         self.renumber_lines()
         return line
 
-    def start_subproof(self, statement, justification, insert_after=None):
+    def start_subproof(self, statement, justification, insert_after=None, fresh_constant=None):
         parent_start = (
             self.current_subproof.start_line.line_number
             if self.current_subproof and self.current_subproof.start_line
@@ -132,7 +174,13 @@ class Proof:
             f"[Subproof] start_subproof called "
             f"(parent_start={parent_start}, insert_after={insert_after})"
         )
-        line = ProofLine(self.next_line_number, statement, justification, "subproof_start")
+        line = ProofLine(
+            self.next_line_number,
+            statement,
+            justification,
+            "subproof_start",
+            fresh_constant=fresh_constant,
+        )
         subproof = Subproof(line, self.current_subproof)
         line.subproof = subproof
         line.parent_subproof = self.current_subproof
@@ -260,10 +308,21 @@ class Proof:
         self.next_line_number = line_number
 
     def get_subproof_for_line(self, line_number):
-        for subproof in self.subproofs:
-            if subproof.find_line_by_number(line_number):
-                return subproof
-        return None
+        """Innermost subproof that contains the line (deepest nesting).
+
+        Needed when a line sits inside nested subproofs: the first match in
+        `subproofs` may be an outer ∀I shell whose `start_line` has no formula,
+        while rules like →I must use the inner subproof whose assumption is the
+        real antecedent.
+        """
+        matches = [
+            sp
+            for sp in self.subproofs
+            if sp.find_line_by_number(line_number)
+        ]
+        if not matches:
+            return None
+        return max(matches, key=lambda sp: sp.get_depth())
 
     def get_lines_in_subproof(self, subproof):
         if not subproof:
@@ -299,36 +358,66 @@ class Proof:
 
         return start_line, end_line
 
+    def _parent_subproof_start_line_number(self, line):
+        """Line number of the innermost subproof header that owns this line in `parent_subproof`."""
+        ps = getattr(line, "parent_subproof", None)
+        if not ps or not ps.start_line:
+            return None
+        return ps.start_line.line_number
+
+    def _rebuild_subproof_child_lists(self):
+        """Fill each `Subproof.lines` from `ProofLine.parent_subproof` (flat `self.lines` order)."""
+        for sp in self.subproofs:
+            sp.lines = []
+        for line in self.lines:
+            p = line.parent_subproof
+            if p is None or p.start_line is line:
+                continue
+            p.lines.append(line)
+
+    def _sync_next_line_number_after_import(self):
+        m = 0
+        for p in self.premises:
+            m = max(m, p.line_number)
+        for line in self.lines:
+            m = max(m, line.line_number)
+        self.next_line_number = m + 1 if m else 1
+
     def export_to_json(self):
         proof_data = {
+            "format_version": 2,
             "premises": [],
             "lines": [],
-            "subproofs": [],
         }
 
         for premise in self.premises:
-            proof_data["premises"].append(
-                {
-                    "line_number": premise.line_number,
-                    "statement": premise.statement,
-                    "justification": premise.justification,
-                    "line_type": premise.line_type,
-                }
-            )
+            pd = {
+                "line_number": premise.line_number,
+                "statement": premise.statement or "",
+                "justification": premise.justification or "",
+                "line_type": premise.line_type,
+            }
+            if getattr(premise, "fresh_constant", None):
+                pd["fresh_constant"] = premise.fresh_constant
+            proof_data["premises"].append(pd)
 
         for line in self.lines:
             line_data = {
                 "line_number": line.line_number,
-                "statement": line.statement,
-                "justification": line.justification,
+                "statement": line.statement or "",
+                "justification": line.justification or "",
                 "line_type": line.line_type,
+                "parent_subproof_start_line": self._parent_subproof_start_line_number(line),
             }
+            if getattr(line, "fresh_constant", None):
+                line_data["fresh_constant"] = line.fresh_constant
             if hasattr(line, "subproof") and line.subproof:
                 line_data["subproof"] = {
                     "depth": line.subproof.get_depth(),
                     "parent_subproof": (
                         line.subproof.parent_subproof.start_line.line_number
                         if line.subproof.parent_subproof
+                        and line.subproof.parent_subproof.start_line
                         else None
                     ),
                 }
@@ -343,30 +432,71 @@ class Proof:
         self.current_subproof = None
         self.next_line_number = 1
 
+        next_auto = 1
         for premise_data in proof_data.get("premises", []):
+            ln = premise_data.get("line_number", next_auto)
             premise = ProofLine(
-                premise_data["line_number"],
-                premise_data["statement"],
-                premise_data["justification"],
-                premise_data["line_type"],
+                ln,
+                premise_data.get("statement", ""),
+                premise_data.get("justification", "premise"),
+                premise_data.get("line_type", "premise"),
+                fresh_constant=premise_data.get("fresh_constant"),
             )
             self.premises.append(premise)
-            self.next_line_number = max(
-                self.next_line_number, premise_data["line_number"] + 1
-            )
+            next_auto = max(next_auto, ln + 1)
 
+        created_pairs = []
         for line_data in proof_data.get("lines", []):
+            ln = line_data.get("line_number")
+            if ln is None:
+                ln = next_auto
+                next_auto += 1
+            else:
+                next_auto = max(next_auto, ln + 1)
             line = ProofLine(
-                line_data["line_number"],
-                line_data["statement"],
-                line_data["justification"],
-                line_data["line_type"],
+                ln,
+                line_data.get("statement", ""),
+                line_data.get("justification", ""),
+                line_data.get("line_type", "inferred"),
+                fresh_constant=line_data.get("fresh_constant"),
             )
-            if "subproof" in line_data:
-                subproof = Subproof(line)
+            if line_data.get("subproof") and line.line_type == "subproof_start":
+                subproof = Subproof(line, parent_subproof=None)
                 line.subproof = subproof
                 self.subproofs.append(subproof)
             self.lines.append(line)
-            self.next_line_number = max(
-                self.next_line_number, line_data["line_number"] + 1
-            )
+            created_pairs.append((line, line_data))
+
+        by_num = {}
+        for p in self.premises:
+            by_num[p.line_number] = p
+        for line in self.lines:
+            by_num[line.line_number] = line
+
+        for line, line_data in created_pairs:
+            if getattr(line, "subproof", None):
+                sp = line.subproof
+                meta = line_data.get("subproof") or {}
+                parent_ln = meta.get("parent_subproof")
+                if parent_ln is not None:
+                    parent_line = by_num.get(parent_ln)
+                    if parent_line and getattr(parent_line, "subproof", None):
+                        sp.parent_subproof = parent_line.subproof
+                    else:
+                        sp.parent_subproof = None
+                else:
+                    sp.parent_subproof = None
+
+        for line, line_data in created_pairs:
+            psl = line_data.get("parent_subproof_start_line")
+            if psl is not None:
+                parent_header = by_num.get(psl)
+                if parent_header and getattr(parent_header, "subproof", None):
+                    line.parent_subproof = parent_header.subproof
+                else:
+                    line.parent_subproof = None
+            else:
+                line.parent_subproof = None
+
+        self._rebuild_subproof_child_lists()
+        self._sync_next_line_number_after_import()

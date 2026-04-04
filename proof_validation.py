@@ -160,6 +160,47 @@ class ProofValidator:
                 return None
         return None
 
+    def _parse_universal_introduction_citations(self, justification: str):
+        """Parse ∀I 3-9, @I 3-9, or '∀ Intro : 3-9' (subproof range; same rule for general conditional ∀I)."""
+        text = (justification or "").strip()
+        if not text:
+            return None
+
+        def _range_from_tail(tail: str):
+            if not tail:
+                return None
+            if tail.startswith(":") or tail.startswith(","):
+                tail = tail[1:].strip()
+            if not tail:
+                return None
+            normalized = tail.replace("–", "-").replace("—", "-")
+            m = re.match(r"^(\d+)\s*-\s*(\d+)$", normalized)
+            if not m:
+                m = re.match(r"^(\d+)\s*,\s*(\d+)$", normalized)
+            if m:
+                return [int(m.group(1)), int(m.group(2))]
+            return None
+
+        for pat in (
+            r"^∀\s*Intro\s*:?\s*(.+)$",
+            r"^@\s*Intro\s*:?\s*(.+)$",
+            r"^Uni(?:versal)?\s*Intro\s*:?\s*(.+)$",
+        ):
+            m = re.match(pat, text, re.IGNORECASE)
+            if m:
+                rng = _range_from_tail(m.group(1).strip())
+                if rng:
+                    return "∀I", rng
+                return None
+
+        for prefix in ("∀I", "@I"):
+            if text.startswith(prefix):
+                rng = _range_from_tail(text[len(prefix) :].strip())
+                if rng:
+                    return "∀I", rng
+                return None
+        return None
+
     def parse_justification(self, justification):
         justification = justification.strip()
         if not justification:
@@ -176,6 +217,10 @@ class ProofValidator:
         bicond_intro_refs = self._parse_biconditional_introduction_citations(justification)
         if bicond_intro_refs is not None:
             return bicond_intro_refs
+
+        uni_intro_refs = self._parse_universal_introduction_citations(justification)
+        if uni_intro_refs is not None:
+            return uni_intro_refs
 
         rules = [
             "Reiter",
@@ -344,6 +389,12 @@ class ProofValidator:
                 return False, "∀E requires exactly one cited line (e.g. ∀E1)"
             return self.validate_universal_elimination(
                 line_number, referenced_lines[0]
+            )
+        if rule == "∀I":
+            if len(referenced_lines) != 2:
+                return False, "∀I requires a subproof range (e.g. ∀I 3-9 or ∀ Intro 3-9)"
+            return self.validate_universal_introduction(
+                line_number, referenced_lines[0], referenced_lines[1]
             )
         if rule in ["∃I", "€I"]:
             if len(referenced_lines) != 1:
@@ -667,6 +718,16 @@ class ProofValidator:
         ):
             return parsed[1], parsed[2]
         return None
+
+    def _parsed_top_level_implication_ast(self, expr):
+        """If `expr` is (φ→ψ) at the AST root, return (φ, ψ); else (None, None)."""
+        if (
+            isinstance(expr, list)
+            and len(expr) == 3
+            and expr[0] in ("->", "→")
+        ):
+            return expr[1], expr[2]
+        return None, None
 
     def _outer_existential(self, parsed):
         """If `parsed` is ∃v(φ) (or € in AST), return (v, φ); else None."""
@@ -1146,6 +1207,227 @@ class ProofValidator:
             inferred_line.statement,
             assumption_stmt,
             end_line.statement,
+        )
+
+    def _name_occurs_as_identifier_in_statement(self, name: str, stmt: str) -> bool:
+        """True if `name` occurs as a whole identifier in `stmt` (avoids matching n1 inside n12)."""
+        if not name or not (stmt or "").strip():
+            return False
+        text = stmt or ""
+        if re.match(r"^n\d+$", name):
+            pat = r"(?<![A-Za-z0-9])" + re.escape(name) + r"(?!\d)"
+        else:
+            pat = r"(?<![A-Za-z0-9])" + re.escape(name) + r"(?![A-Za-z0-9])"
+        return re.search(pat, text) is not None
+
+    def _fresh_constant_used_outside_subproof(
+        self,
+        name: str,
+        sub_start: int,
+        sub_end: int,
+        conclusion_line_number: int,
+    ) -> bool:
+        """Fresh name must not appear outside [sub_start, sub_end] on lines before the conclusion."""
+        for pl in self.proof.premises:
+            if self._name_occurs_as_identifier_in_statement(name, pl.statement or ""):
+                return True
+        for line in self.proof.lines:
+            ln = line.line_number
+            if ln >= conclusion_line_number:
+                continue
+            if sub_start <= ln <= sub_end:
+                continue
+            if self._name_occurs_as_identifier_in_statement(name, line.statement or ""):
+                return True
+        return False
+
+    def _subproof_range_for_univ_intro(self, cited_start: int, cited_end: int):
+        """Resolve and validate cited subproof for ∀I. Returns (subproof, None) or (None, error)."""
+        if cited_start >= cited_end:
+            return None, "Invalid subproof range (start must be before end)"
+        subproof = self._subproof_by_start_line(cited_start)
+        if not subproof:
+            return None, f"Line {cited_start} is not a subproof start line"
+        actual_start, actual_end = self._subproof_bounds(subproof)
+        if actual_start is None:
+            return None, "Could not determine subproof bounds"
+        if actual_start != cited_start or actual_end != cited_end:
+            return (
+                None,
+                f"Cited range {cited_start}-{cited_end} does not match the subproof "
+                f"range {actual_start}-{actual_end}",
+            )
+        return subproof, None
+
+    def _validate_univ_intro_fresh_and_matrix(
+        self,
+        conclusion_statement: str,
+        subproof,
+        cited_start: int,
+        cited_end: int,
+        conclusion_line_number: int,
+        *,
+        before_scope_phrase: str,
+    ):
+        """Fresh-name check, end-line parse, and ∀ matrix match (shared by line and goal ∀I)."""
+        start_line = subproof.start_line
+        fresh_raw = getattr(start_line, "fresh_constant", None)
+        fresh = (fresh_raw or "").strip() if fresh_raw else ""
+        if not fresh:
+            return (
+                False,
+                "∀I requires a fresh name on the subproof start line: pick a-f in the dropdown "
+                "(leave the first slot blank only for subproofs not used with ∀I)",
+            )
+        if not is_fol_name(fresh):
+            return (
+                False,
+                "Fresh name must be an individual constant (a-f or n+digits) from the dropdown",
+            )
+
+        if self._fresh_constant_used_outside_subproof(
+            fresh, cited_start, cited_end, conclusion_line_number
+        ):
+            return (
+                False,
+                f"The name '{fresh}' must not occur outside the cited subproof "
+                f"(lines {cited_start}-{cited_end}) {before_scope_phrase}",
+            )
+
+        end_line = self.get_line_by_number(cited_end)
+        if not end_line or not (end_line.statement or "").strip():
+            return False, "The cited subproof must end with a formula on its last line"
+
+        cs = self._strip_outer_grouping((conclusion_statement or "").strip())
+        es = self._strip_outer_grouping((end_line.statement or "").strip())
+        try:
+            conc_parsed = self._predicate_parser.parse(cs)
+        except ValueError as e:
+            return False, f"Cannot parse conclusion: {e}"
+        try:
+            end_parsed = self._predicate_parser.parse(es)
+        except ValueError as e:
+            return False, f"Cannot parse the last line of the cited subproof: {e}"
+
+        uni = self._outer_universal(conc_parsed)
+        if uni is None:
+            return (
+                False,
+                "∀I requires the conclusion to be universally quantified at the outermost level "
+                "(e.g. ∀x P(x))",
+            )
+        bound_var, matrix = uni
+        if not self._atom_free_for_var_in_parsed(matrix, bound_var, fresh):
+            return (
+                False,
+                "Generalizing would capture the fresh name; use a different bound variable in the conclusion",
+            )
+        start_header = self._strip_outer_grouping((start_line.statement or "").strip())
+        if start_header:
+            lhs_p, rhs_p = self._parsed_top_level_implication_ast(matrix)
+            if lhs_p is None:
+                return (
+                    False,
+                    "∀I (general conditional): the subproof header has an assumption, so the conclusion "
+                    "must be a universal implication ∀v(φ→ψ) whose outer matrix is an implication; "
+                    "or clear the header and use a nested →I subproof with ordinary ∀I",
+                )
+            try:
+                start_parsed = self._predicate_parser.parse(start_header)
+            except ValueError as e:
+                return False, f"Cannot parse the subproof header assumption: {e}"
+            inst_lhs = self._substitute_term_in_parsed(lhs_p, bound_var, fresh)
+            inst_rhs = self._substitute_term_in_parsed(rhs_p, bound_var, fresh)
+            if not self._parsed_expressions_equal(inst_lhs, start_parsed):
+                return (
+                    False,
+                    "General conditional ∀I: the subproof header must be the antecedent of the conclusion "
+                    f"with '{bound_var}' replaced by the fresh name '{fresh}'",
+                )
+            if not self._parsed_expressions_equal(inst_rhs, end_parsed):
+                return (
+                    False,
+                    "General conditional ∀I: the last line of the subproof must be the consequent of the "
+                    f"conclusion with '{bound_var}' replaced by the fresh name '{fresh}'",
+                )
+            return True, "∀I rule correctly applied (general conditional)"
+
+        inst = self._substitute_term_in_parsed(matrix, bound_var, fresh)
+        if not self._parsed_expressions_equal(inst, end_parsed):
+            return (
+                False,
+                "The last line of the subproof must match the conclusion with the universal "
+                f"variable replaced by the fresh name '{fresh}' throughout the matrix",
+            )
+        return True, "∀I rule correctly applied"
+
+    def validate_universal_introduction(
+        self, conclusion_line_number, cited_start: int, cited_end: int
+    ):
+        inferred_line = self.get_line_by_number(conclusion_line_number)
+        if not inferred_line:
+            return False, "Inferred line not found"
+        if cited_end >= conclusion_line_number:
+            return False, "Cited subproof must end before this line"
+
+        subproof, err = self._subproof_range_for_univ_intro(cited_start, cited_end)
+        if err:
+            return False, err
+
+        all_lines = self.get_all_lines()
+        conclusion_index = None
+        for i, line in enumerate(all_lines):
+            if line.line_number == conclusion_line_number:
+                conclusion_index = i
+                break
+        if conclusion_index is None or conclusion_index == 0:
+            return False, "No line before the inferred sentence"
+
+        previous_line = all_lines[conclusion_index - 1]
+        if previous_line.line_number != cited_end:
+            return (
+                False,
+                f"The line before this one must be the end of the cited subproof "
+                f"(expected line {cited_end})",
+            )
+
+        return self._validate_univ_intro_fresh_and_matrix(
+            inferred_line.statement or "",
+            subproof,
+            cited_start,
+            cited_end,
+            conclusion_line_number,
+            before_scope_phrase="before this conclusion",
+        )
+
+    def validate_universal_introduction_for_goal(
+        self, goal_statement: str, cited_start: int, cited_end: int
+    ):
+        """∀I when the conclusion is the goal row: subproof must end on the last proof line."""
+        subproof, err = self._subproof_range_for_univ_intro(cited_start, cited_end)
+        if err:
+            return False, err
+
+        all_lines = self.get_all_lines()
+        if not all_lines:
+            return False, "Proof has no lines to cite for ∀I"
+
+        last_line = all_lines[-1]
+        if last_line.line_number != cited_end:
+            return (
+                False,
+                "∀I on the goal requires the cited subproof to end on the last line of the proof "
+                f"(expected end line {cited_end}, last line is {last_line.line_number})",
+            )
+
+        virtual_conclusion_line = last_line.line_number + 1
+        return self._validate_univ_intro_fresh_and_matrix(
+            goal_statement,
+            subproof,
+            cited_start,
+            cited_end,
+            virtual_conclusion_line,
+            before_scope_phrase="before the goal",
         )
 
     def validate_equality_elimination(
@@ -1629,6 +1911,12 @@ class ProofValidator:
             return (
                 False,
                 "¬I is not used on the last row; close the subproof on an inferred line instead.",
+            )
+        if rule == "∀I":
+            if len(referenced_lines) != 2:
+                return False, "∀I requires a subproof range (e.g. ∀I 3-9)."
+            return self.validate_universal_introduction_for_goal(
+                goal_statement, referenced_lines[0], referenced_lines[1]
             )
         if rule in ["→E", "->E"]:
             if len(referenced_lines) != 2:
