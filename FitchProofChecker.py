@@ -525,8 +525,9 @@ class MainWindow(QMainWindow):
                 )
             if rule == "∃I":
                 button.setToolTip(
-                    "Existential introduction — from φ(t) infer ∃x φ(x); proof checking for ∃I is "
-                    "not implemented yet in this app."
+                    "Existential introduction — from a formula with a name (a-f, n1, n2, ...) infer "
+                    "∃v with that name generalized to v (t-z, optional digits) in the matrix; cite the "
+                    "instance line only, e.g. ∃I1 or €I1 (€ for ∃ in formulas)."
                 )
             if rule == "∃E":
                 button.setToolTip(

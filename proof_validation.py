@@ -210,6 +210,8 @@ class ProofValidator:
             "=I",
             "∀E",
             "@E",
+            "∃I",
+            "€I",
         ]
 
         for rule in rules:
@@ -341,6 +343,12 @@ class ProofValidator:
             if len(referenced_lines) != 1:
                 return False, "∀E requires exactly one cited line (e.g. ∀E1)"
             return self.validate_universal_elimination(
+                line_number, referenced_lines[0]
+            )
+        if rule in ["∃I", "€I"]:
+            if len(referenced_lines) != 1:
+                return False, "∃I requires exactly one cited line (e.g. ∃I1)"
+            return self.validate_existential_introduction(
                 line_number, referenced_lines[0]
             )
         return None, f"Rule '{line.justification}' is not yet implemented"
@@ -660,6 +668,16 @@ class ProofValidator:
             return parsed[1], parsed[2]
         return None
 
+    def _outer_existential(self, parsed):
+        """If `parsed` is ∃v(φ) (or € in AST), return (v, φ); else None."""
+        if (
+            isinstance(parsed, list)
+            and len(parsed) == 3
+            and parsed[0] in ("∃", "€")
+        ):
+            return parsed[1], parsed[2]
+        return None
+
     def _collect_arg_identifiers_in_parsed(self, expr):
         """Names appearing as predicate arguments anywhere under `expr`."""
         found = set()
@@ -723,6 +741,46 @@ class ProofValidator:
             "The inferred sentence is not an instance of the cited universal formula by ∀E, "
             "or the replacing term is not an allowed name (constants a-f or n1, n2, ...; "
             "variables t-z may not be used as instances here)",
+        )
+
+    def _check_existential_introduction(self, premise_stmt: str, conclusion_stmt: str):
+        """∃I: from φ(c) infer ∃v φ(v); v dialect variable, c a dialect name (generalized constant)."""
+        ps = self._strip_outer_grouping((premise_stmt or "").strip())
+        cs = self._strip_outer_grouping((conclusion_stmt or "").strip())
+        if not ps:
+            return False, "Cited line is empty"
+        try:
+            parsed_prem = self._predicate_parser.parse(ps)
+        except ValueError as e:
+            return False, f"Cannot parse the cited line as a formula: {e}"
+        try:
+            parsed_conc = self._predicate_parser.parse(cs)
+        except ValueError as e:
+            return False, f"Cannot parse the inferred sentence: {e}"
+
+        exi = self._outer_existential(parsed_conc)
+        if exi is None:
+            return (
+                False,
+                "∃I requires the inferred sentence to be existentially quantified at the outermost level "
+                "(e.g. ∃x Cube(x) or €x Cube(x))",
+            )
+        bound_var, body = exi
+        candidates = self._collect_arg_identifiers_in_parsed(
+            body
+        ) | self._collect_arg_identifiers_in_parsed(parsed_prem)
+        name_atoms = {a for a in candidates if is_fol_name(a)}
+        name_atoms.update(iter_dialect_names())
+        for atom in sorted(name_atoms):
+            if not self._atom_free_for_var_in_parsed(body, bound_var, atom):
+                continue
+            inst = self._substitute_term_in_parsed(body, bound_var, atom)
+            if self._parsed_expressions_equal(inst, parsed_prem):
+                return True, "∃I rule correctly applied"
+        return (
+            False,
+            "The cited line is not an instance of the inferred existential formula "
+            "(replace the ∃-bound variable uniformly with one name a-f or n1, n2, ...)",
         )
 
     def _parsed_expressions_equal(self, a, b) -> bool:
@@ -1276,6 +1334,20 @@ class ProofValidator:
             univ_line.statement, inferred_line.statement
         )
 
+    def validate_existential_introduction(
+        self, conclusion_line_number, instance_line_number
+    ):
+        inferred_line = self.get_line_by_number(conclusion_line_number)
+        if not inferred_line:
+            return False, "One or more lines not found"
+        cites, err = self._cited_lines_ready([instance_line_number], inferred_line)
+        if cites is None:
+            return False, err
+        (instance_line,) = cites
+        return self._check_existential_introduction(
+            instance_line.statement, inferred_line.statement
+        )
+
     def validate_disjunction_introduction(self, conclusion_line_number, premise_line_number):
         inferred_line = self.get_line_by_number(conclusion_line_number)
         if not inferred_line:
@@ -1506,6 +1578,19 @@ class ProofValidator:
             univ_line.statement, goal_statement
         )
 
+    def validate_existential_introduction_for_goal(
+        self, goal_statement: str, instance_line_number: int
+    ):
+        cites, err = self._cited_lines_ready(
+            [instance_line_number], anchor_line=None
+        )
+        if cites is None:
+            return False, err
+        (instance_line,) = cites
+        return self._check_existential_introduction(
+            instance_line.statement, goal_statement
+        )
+
     def validate_reiteration_for_goal(self, goal_statement, source_line_number):
         source_line = self.get_line_by_number(source_line_number)
         if not source_line:
@@ -1625,6 +1710,12 @@ class ProofValidator:
             if len(referenced_lines) != 1:
                 return False, "∀E requires exactly one cited line (e.g. ∀E1)."
             return self.validate_universal_elimination_for_goal(
+                goal_statement, referenced_lines[0]
+            )
+        if rule in ["∃I", "€I"]:
+            if len(referenced_lines) != 1:
+                return False, "∃I requires exactly one cited line (e.g. ∃I1)."
+            return self.validate_existential_introduction_for_goal(
                 goal_statement, referenced_lines[0]
             )
         return False, f"Rule '{goal_justification}' is not yet implemented"
