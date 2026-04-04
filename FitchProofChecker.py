@@ -16,6 +16,7 @@ from PyQt5.QtWidgets import (
     QScrollArea,
     QFrame,
     QSizePolicy,
+    QAction,
 )
 from PyQt5.QtGui import QPainter, QColor, QBrush, QFont, QPen
 from PyQt5.QtCore import Qt, QRect, QPoint
@@ -286,6 +287,30 @@ class MainWindow(QMainWindow):
             font.setPointSize(config.DEFAULT_FONT_SIZE)
             QApplication.setFont(font)
 
+        menubar = self.menuBar()
+        file_menu = menubar.addMenu("&File")
+        act_new = QAction("New Proof", self)
+        act_new.setShortcut("Ctrl+N")
+        act_new.setStatusTip("Start a fresh proof")
+        act_new.triggered.connect(self.new_proof)
+        file_menu.addAction(act_new)
+        act_save = QAction("Save Proof…", self)
+        act_save.setShortcut("Ctrl+S")
+        act_save.setStatusTip("Save the proof to a file")
+        act_save.triggered.connect(self.save_proof)
+        file_menu.addAction(act_save)
+        act_load = QAction("Load Proof…", self)
+        act_load.setShortcut("Ctrl+O")
+        act_load.setStatusTip("Load a proof from a file")
+        act_load.triggered.connect(self.load_proof)
+        file_menu.addAction(act_load)
+        file_menu.addSeparator()
+        act_quit = QAction("Exit", self)
+        act_quit.setShortcut("Ctrl+Q")
+        act_quit.setStatusTip("Close the application")
+        act_quit.triggered.connect(self.close)
+        file_menu.addAction(act_quit)
+
         central_widget = QWidget()
         central_widget.setStyleSheet(
             f"QWidget {{ background-color: {config.COLORS['background']}; }}"
@@ -302,17 +327,6 @@ class MainWindow(QMainWindow):
         proof_layout = QVBoxLayout()
         proof_layout.setSpacing(6)
         proof_panel.setLayout(proof_layout)
-
-        # Proof Input Header
-        proof_header = QLabel("Fitch Proof Input")
-        proof_header.setStyleSheet(config.STYLES["logic_header"])
-        proof_layout.addWidget(proof_header)
-
-        # New Proof button (replaces instructions)
-        new_proof_button = QPushButton("New Proof")
-        new_proof_button.setStyleSheet(config.STYLES["new_proof_button"])
-        new_proof_button.clicked.connect(self.new_proof)
-        proof_layout.addWidget(new_proof_button)
 
         # Proof input section
         proof_input_widget = QWidget()
@@ -495,40 +509,6 @@ class MainWindow(QMainWindow):
 
         proof_layout.addWidget(proof_input_widget, 1)
 
-        # File operations section
-        file_widget = QWidget()
-        file_widget.setStyleSheet(config.STYLES["input_widget"])
-        file_layout = QVBoxLayout()
-        file_layout.setSpacing(2)
-        file_widget.setLayout(file_layout)
-
-        file_header = QLabel("File Operations")
-        file_header.setStyleSheet(config.STYLES["logic_header"])
-        file_layout.addWidget(file_header)
-
-        # Proof save/load buttons
-        proof_buttons_layout = QHBoxLayout()
-        proof_buttons_layout.setSpacing(4)
-        proof_save_button = QPushButton("Save Proof")
-        proof_save_button.setStyleSheet(config.STYLES["file_button_save"])
-        proof_save_button.clicked.connect(self.save_proof)
-        proof_buttons_layout.addWidget(proof_save_button)
-
-        proof_load_button = QPushButton("Load Proof")
-        proof_load_button.setStyleSheet(config.STYLES["file_button_load"])
-        proof_load_button.clicked.connect(self.load_proof)
-        proof_buttons_layout.addWidget(proof_load_button)
-
-        file_layout.addLayout(proof_buttons_layout)
-
-        # Clear button
-        clear_button = QPushButton("🗑️ Clear Proof")
-        clear_button.setStyleSheet(config.STYLES["file_button_clear"])
-        clear_button.clicked.connect(self.clear_proof)
-        file_layout.addWidget(clear_button)
-
-        proof_layout.addWidget(file_widget)
-
         # Add proof panel to main layout (2/3 of width)
         main_layout.addWidget(proof_panel, 2)
 
@@ -537,11 +517,6 @@ class MainWindow(QMainWindow):
         logic_panel.setStyleSheet(config.STYLES["panel_sidebar"])
         self.right_layout = QVBoxLayout()
         logic_panel.setLayout(self.right_layout)
-
-        # Logic Palette Header
-        logic_header = QLabel("Logic Palette")
-        logic_header.setStyleSheet(config.STYLES["logic_header"])
-        self.right_layout.addWidget(logic_header)
 
         # Fitch rules section
         rules_widget = QWidget()
@@ -1649,15 +1624,6 @@ class MainWindow(QMainWindow):
 
         if hasattr(self, "check_proof_button") and self.check_proof_button is not None and prev is not None:
             self._safe_set_tab_order(prev, self.check_proof_button)
-
-    def clear_proof(self):
-        """Clear all proof lines"""
-        self.clear_edit_fields()
-        # Add initial fields back using the new proof structure
-        self.add_edit_field_new(focus_new=False)
-        self.add_edit_field_new(focus_new=False)
-        self.add_edit_field_new(focus_new=True)
-        self._reset_check_proof_button_style()
 
     def new_proof(self):
         """Create a new proof with premises and goal"""
