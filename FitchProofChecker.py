@@ -660,8 +660,10 @@ class MainWindow(QMainWindow):
                 )
             if rule == "∃E":
                 button.setToolTip(
-                    "Existential elimination — cite ∃x φ and a subproof assuming φ with a fresh name; "
-                    "proof checking for ∃E is not implemented yet in this app."
+                    "Existential elimination — cite the existential line and one subproof range, "
+                    "e.g. ∃E 3,4-10. The subproof must start with an instance of the existential "
+                    "matrix using a fresh name (set in the dropdown), end with the same conclusion, "
+                    "and that fresh name must not occur outside the subproof nor in the conclusion."
                 )
             button.clicked.connect(lambda checked, r=rule: self.insert_rule(r))
             rules_grid.addWidget(button, row, col)

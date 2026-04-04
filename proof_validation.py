@@ -201,6 +201,51 @@ class ProofValidator:
                 return None
         return None
 
+    def _parse_existential_elimination_citations(self, justification: str):
+        """Parse ∃E 3,4-10 (existential line + subproof range)."""
+        text = (justification or "").strip()
+        if not text:
+            return None
+
+        def _refs_from_tail(tail: str):
+            if not tail:
+                return None
+            if tail.startswith(":") or tail.startswith(","):
+                tail = tail[1:].strip()
+            if not tail:
+                return None
+            parts = [p.strip() for p in re.split(r"\s*,\s*", tail) if p.strip()]
+            if len(parts) != 2:
+                return None
+            if not parts[0].isdigit():
+                return None
+            ex_line = int(parts[0])
+            rng = parts[1].replace("–", "-").replace("—", "-")
+            m = re.match(r"^(\d+)\s*-\s*(\d+)$", rng)
+            if not m:
+                return None
+            return [ex_line, int(m.group(1)), int(m.group(2))]
+
+        for pat in (
+            r"^∃\s*Elim(?:ination)?\s*:?\s*(.+)$",
+            r"^€\s*Elim(?:ination)?\s*:?\s*(.+)$",
+            r"^Existential\s*Elim(?:ination)?\s*:?\s*(.+)$",
+        ):
+            m = re.match(pat, text, re.IGNORECASE)
+            if m:
+                refs = _refs_from_tail(m.group(1).strip())
+                if refs:
+                    return "∃E", refs
+                return None
+
+        for prefix in ("∃E", "€E"):
+            if text.startswith(prefix):
+                refs = _refs_from_tail(text[len(prefix) :].strip())
+                if refs:
+                    return "∃E", refs
+                return None
+        return None
+
     def parse_justification(self, justification):
         justification = justification.strip()
         if not justification:
@@ -221,6 +266,10 @@ class ProofValidator:
         uni_intro_refs = self._parse_universal_introduction_citations(justification)
         if uni_intro_refs is not None:
             return uni_intro_refs
+
+        ex_elim_refs = self._parse_existential_elimination_citations(justification)
+        if ex_elim_refs is not None:
+            return ex_elim_refs
 
         rules = [
             "Reiter",
@@ -401,6 +450,15 @@ class ProofValidator:
                 return False, "∃I requires exactly one cited line (e.g. ∃I1)"
             return self.validate_existential_introduction(
                 line_number, referenced_lines[0]
+            )
+        if rule == "∃E":
+            if len(referenced_lines) != 3:
+                return False, "∃E requires an existential line and subproof range (e.g. ∃E 3,4-10)"
+            return self.validate_existential_elimination(
+                line_number,
+                referenced_lines[0],
+                referenced_lines[1],
+                referenced_lines[2],
             )
         return None, f"Rule '{line.justification}' is not yet implemented"
 
@@ -1630,6 +1688,130 @@ class ProofValidator:
             instance_line.statement, inferred_line.statement
         )
 
+    def validate_existential_elimination(
+        self,
+        conclusion_line_number: int,
+        existential_line_number: int,
+        cited_start: int,
+        cited_end: int,
+    ):
+        conclusion_line = self.get_line_by_number(conclusion_line_number)
+        existential_line = self.get_line_by_number(existential_line_number)
+        if not conclusion_line or not existential_line:
+            return False, "One or more lines not found"
+        if existential_line.line_number >= conclusion_line.line_number:
+            return False, "Existential line must come before the inferred sentence"
+        if not self._line_is_available_here(existential_line, conclusion_line):
+            return False, "Existential line is not available here (subproof scope)"
+        if cited_end >= conclusion_line_number:
+            return False, "Cited subproof must end before this line"
+        if cited_start >= cited_end:
+            return False, "Invalid subproof range (start must be before end)"
+
+        subproof = self._subproof_by_start_line(cited_start)
+        if not subproof:
+            return False, f"Line {cited_start} is not a subproof start line"
+        actual_start, actual_end = self._subproof_bounds(subproof)
+        if actual_start is None:
+            return False, "Could not determine subproof bounds"
+        if actual_start != cited_start or actual_end != cited_end:
+            return (
+                False,
+                f"Cited range {cited_start}-{cited_end} does not match the subproof "
+                f"range {actual_start}-{actual_end}",
+            )
+
+        all_lines = self.get_all_lines()
+        conclusion_index = None
+        for i, line in enumerate(all_lines):
+            if line.line_number == conclusion_line_number:
+                conclusion_index = i
+                break
+        if conclusion_index is None or conclusion_index == 0:
+            return False, "No line before the inferred sentence"
+        previous_line = all_lines[conclusion_index - 1]
+        if previous_line.line_number != cited_end:
+            return (
+                False,
+                f"The line before this one must be the end of the cited subproof "
+                f"(expected line {cited_end})",
+            )
+
+        ex_stmt = self._strip_outer_grouping((existential_line.statement or "").strip())
+        try:
+            ex_parsed = self._predicate_parser.parse(ex_stmt)
+        except ValueError as e:
+            return False, f"Cannot parse the cited existential line: {e}"
+        outer_ex = self._outer_existential(ex_parsed)
+        if outer_ex is None:
+            return (
+                False,
+                "∃E requires the first cited line to be existentially quantified at the "
+                "outermost level (e.g. ∃x S(x))",
+            )
+        bound_var, ex_matrix = outer_ex
+
+        start_line = subproof.start_line
+        fresh_raw = getattr(start_line, "fresh_constant", None)
+        fresh = (fresh_raw or "").strip() if fresh_raw else ""
+        if not fresh:
+            return (
+                False,
+                "∃E requires a fresh name on the subproof start line (pick a-f in the dropdown)",
+            )
+        if not is_fol_name(fresh):
+            return (
+                False,
+                "Fresh name must be an individual constant (a-f or n+digits) from the dropdown",
+            )
+        if self._fresh_constant_used_outside_subproof(
+            fresh, cited_start, cited_end, conclusion_line_number
+        ):
+            return (
+                False,
+                f"The name '{fresh}' must not occur outside the cited subproof "
+                f"(lines {cited_start}-{cited_end}) before this conclusion",
+            )
+
+        start_stmt = self._strip_outer_grouping((start_line.statement or "").strip())
+        if not start_stmt:
+            return (
+                False,
+                "∃E requires the cited subproof to start with an assumption formula "
+                "matching an instance of the existential matrix",
+            )
+        try:
+            start_parsed = self._predicate_parser.parse(start_stmt)
+        except ValueError as e:
+            return False, f"Cannot parse the cited subproof assumption: {e}"
+        if not self._atom_free_for_var_in_parsed(ex_matrix, bound_var, fresh):
+            return (
+                False,
+                "The chosen fresh name is not free for the existential variable in the cited matrix",
+            )
+        matrix_inst = self._substitute_term_in_parsed(ex_matrix, bound_var, fresh)
+        if not self._parsed_expressions_equal(matrix_inst, start_parsed):
+            return (
+                False,
+                "The cited subproof assumption must be the existential matrix with its bound "
+                f"variable replaced uniformly by the fresh name '{fresh}'",
+            )
+
+        end_line = self.get_line_by_number(cited_end)
+        if not end_line or not (end_line.statement or "").strip():
+            return False, "The cited subproof must end with a formula on its last line"
+        if not self._statements_equivalent(end_line.statement, conclusion_line.statement):
+            return (
+                False,
+                "The last line of the cited subproof must match the inferred sentence in ∃E",
+            )
+        if self._name_occurs_as_identifier_in_statement(fresh, conclusion_line.statement or ""):
+            return (
+                False,
+                f"The inferred sentence must not contain the fresh name '{fresh}' in ∃E",
+            )
+        return True, "∃E rule correctly applied"
+
     def validate_disjunction_introduction(self, conclusion_line_number, premise_line_number):
         inferred_line = self.get_line_by_number(conclusion_line_number)
         if not inferred_line:
@@ -1873,6 +2055,122 @@ class ProofValidator:
             instance_line.statement, goal_statement
         )
 
+    def validate_existential_elimination_for_goal(
+        self,
+        goal_statement: str,
+        existential_line_number: int,
+        cited_start: int,
+        cited_end: int,
+    ):
+        existential_line = self.get_line_by_number(existential_line_number)
+        if not existential_line:
+            return False, "Cited existential line not found"
+        if not self._line_is_available_on_goal(existential_line):
+            return False, "Existential line is not available here (subproof scope)"
+        if cited_start >= cited_end:
+            return False, "Invalid subproof range (start must be before end)"
+
+        subproof = self._subproof_by_start_line(cited_start)
+        if not subproof:
+            return False, f"Line {cited_start} is not a subproof start line"
+        actual_start, actual_end = self._subproof_bounds(subproof)
+        if actual_start is None:
+            return False, "Could not determine subproof bounds"
+        if actual_start != cited_start or actual_end != cited_end:
+            return (
+                False,
+                f"Cited range {cited_start}-{cited_end} does not match the subproof "
+                f"range {actual_start}-{actual_end}",
+            )
+
+        all_lines = self.get_all_lines()
+        if not all_lines:
+            return False, "Proof has no lines to cite for ∃E"
+        last_line = all_lines[-1]
+        if last_line.line_number != cited_end:
+            return (
+                False,
+                "∃E on the goal requires the cited subproof to end on the last line of the proof "
+                f"(expected end line {cited_end}, last line is {last_line.line_number})",
+            )
+
+        ex_stmt = self._strip_outer_grouping((existential_line.statement or "").strip())
+        try:
+            ex_parsed = self._predicate_parser.parse(ex_stmt)
+        except ValueError as e:
+            return False, f"Cannot parse the cited existential line: {e}"
+        outer_ex = self._outer_existential(ex_parsed)
+        if outer_ex is None:
+            return (
+                False,
+                "∃E requires the first cited line to be existentially quantified at the "
+                "outermost level (e.g. ∃x S(x))",
+            )
+        bound_var, ex_matrix = outer_ex
+
+        start_line = subproof.start_line
+        fresh_raw = getattr(start_line, "fresh_constant", None)
+        fresh = (fresh_raw or "").strip() if fresh_raw else ""
+        if not fresh:
+            return (
+                False,
+                "∃E requires a fresh name on the subproof start line (pick a-f in the dropdown)",
+            )
+        if not is_fol_name(fresh):
+            return (
+                False,
+                "Fresh name must be an individual constant (a-f or n+digits) from the dropdown",
+            )
+
+        virtual_conclusion_line = last_line.line_number + 1
+        if self._fresh_constant_used_outside_subproof(
+            fresh, cited_start, cited_end, virtual_conclusion_line
+        ):
+            return (
+                False,
+                f"The name '{fresh}' must not occur outside the cited subproof "
+                f"(lines {cited_start}-{cited_end}) before the goal",
+            )
+
+        start_stmt = self._strip_outer_grouping((start_line.statement or "").strip())
+        if not start_stmt:
+            return (
+                False,
+                "∃E requires the cited subproof to start with an assumption formula "
+                "matching an instance of the existential matrix",
+            )
+        try:
+            start_parsed = self._predicate_parser.parse(start_stmt)
+        except ValueError as e:
+            return False, f"Cannot parse the cited subproof assumption: {e}"
+        if not self._atom_free_for_var_in_parsed(ex_matrix, bound_var, fresh):
+            return (
+                False,
+                "The chosen fresh name is not free for the existential variable in the cited matrix",
+            )
+        matrix_inst = self._substitute_term_in_parsed(ex_matrix, bound_var, fresh)
+        if not self._parsed_expressions_equal(matrix_inst, start_parsed):
+            return (
+                False,
+                "The cited subproof assumption must be the existential matrix with its bound "
+                f"variable replaced uniformly by the fresh name '{fresh}'",
+            )
+
+        end_line = self.get_line_by_number(cited_end)
+        if not end_line or not (end_line.statement or "").strip():
+            return False, "The cited subproof must end with a formula on its last line"
+        if not self._statements_equivalent(end_line.statement, goal_statement):
+            return (
+                False,
+                "The last line of the cited subproof must match the goal sentence in ∃E",
+            )
+        if self._name_occurs_as_identifier_in_statement(fresh, goal_statement or ""):
+            return (
+                False,
+                f"The goal sentence must not contain the fresh name '{fresh}' in ∃E",
+            )
+        return True, "∃E rule correctly applied"
+
     def validate_reiteration_for_goal(self, goal_statement, source_line_number):
         source_line = self.get_line_by_number(source_line_number)
         if not source_line:
@@ -2005,6 +2303,15 @@ class ProofValidator:
                 return False, "∃I requires exactly one cited line (e.g. ∃I1)."
             return self.validate_existential_introduction_for_goal(
                 goal_statement, referenced_lines[0]
+            )
+        if rule == "∃E":
+            if len(referenced_lines) != 3:
+                return False, "∃E requires an existential line and subproof range (e.g. ∃E 3,4-10)."
+            return self.validate_existential_elimination_for_goal(
+                goal_statement,
+                referenced_lines[0],
+                referenced_lines[1],
+                referenced_lines[2],
             )
         return False, f"Rule '{goal_justification}' is not yet implemented"
 
