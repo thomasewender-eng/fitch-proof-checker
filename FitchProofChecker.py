@@ -81,6 +81,21 @@ def bump_line_numbers_in_justification_text(text: str, threshold: int) -> str:
     return re.sub(r"\d+", repl, text or "")
 
 
+def shift_line_numbers_down_after_delete(text: str, deleted_line_numbers) -> str:
+    """Rewrite citation integers after lines are removed: each n becomes n − (# deleted lines with number < n)."""
+
+    deleted_sorted = sorted({int(x) for x in deleted_line_numbers})
+    if not deleted_sorted:
+        return text or ""
+
+    def repl(m):
+        n = int(m.group(0))
+        k = sum(1 for d in deleted_sorted if d < n)
+        return str(n - k)
+
+    return re.sub(r"\d+", repl, text or "")
+
+
 class InferredBetweenStrip(QWidget):
     """Thin hover zone between two inferred rows; shows '+' to insert a line in between."""
 
@@ -1792,6 +1807,46 @@ class MainWindow(QMainWindow):
                 )
             )
 
+    def _collect_subproof_line_numbers(self, subproof):
+        """Global line numbers removed when deleting this subproof (header + contents)."""
+        nums = set()
+        if subproof and subproof.start_line:
+            nums.add(subproof.start_line.line_number)
+        for line in self.proof.get_lines_in_subproof(subproof):
+            nums.add(line.line_number)
+        return nums
+
+    def _shift_justifications_after_line_deletion(self, deleted_line_numbers: set):
+        """Adjust rule citations on surviving inferred lines and the goal after line(s) are removed."""
+        if not deleted_line_numbers:
+            return
+        deleted_key = tuple(sorted(deleted_line_numbers))
+
+        def shift(t):
+            return shift_line_numbers_down_after_delete(t, deleted_key)
+
+        for line in self.proof.lines:
+            if line.line_number in deleted_line_numbers:
+                continue
+            j = line.justification or ""
+            if not str(j).strip():
+                continue
+            new_j = shift(j)
+            if new_j == j:
+                continue
+            line.justification = new_j
+            ui = self._get_line_ui(line)
+            jf = ui.get("justification_field")
+            if jf is not None:
+                jf.setText(new_j)
+
+        if hasattr(self, "goal_justification_field") and self.goal_justification_field is not None:
+            gj = self.goal_justification_field.text() or ""
+            if gj.strip():
+                ng = shift(gj)
+                if ng != gj:
+                    self.goal_justification_field.setText(ng)
+
     def insert_inferred_line_between(self, after_index: int):
         """Insert an inferred line between proof.lines[after_index] and proof.lines[after_index + 1]."""
         if len(self.proof.lines) >= self.max_fields:
@@ -1822,6 +1877,7 @@ class MainWindow(QMainWindow):
             f"[Subproof/UI] delete requested line={proof_line.line_number} "
             f"type={proof_line.line_type}"
         )
+        self.sync_proof_with_ui()
         # Check if this is a subproof start line
         if proof_line.line_type == "subproof_start" and hasattr(proof_line, 'subproof') and proof_line.subproof:
             # Get the subproof and count its lines
@@ -1847,7 +1903,9 @@ class MainWindow(QMainWindow):
             if reply == QMessageBox.No:
                 print("[Subproof/UI] delete subproof cancelled by user")
                 return  # User cancelled
-            
+
+            deleted_nums = self._collect_subproof_line_numbers(subproof)
+            self._shift_justifications_after_line_deletion(deleted_nums)
             # Delete the entire subproof
             deleted_lines = self.proof.delete_subproof(subproof)
             print(
@@ -1895,6 +1953,8 @@ class MainWindow(QMainWindow):
             return
 
         # Regular line deletion (not a subproof start)
+        deleted_nums = {proof_line.line_number}
+        self._shift_justifications_after_line_deletion(deleted_nums)
         # Remove from proof structure
         if proof_line.line_type == "premise":
             if proof_line in self.proof.premises:
@@ -2281,9 +2341,8 @@ class MainWindow(QMainWindow):
                 }
                 with open(filename, "w", encoding="utf-8") as f:
                     json.dump(proof_data, f, indent=2, ensure_ascii=False)
-                QMessageBox.information(self, "Success", f"Proof saved to {filename}")
-            except Exception as e:
-                QMessageBox.critical(self, "Error", f"Failed to save proof: {str(e)}")
+            except Exception:
+                pass
 
     def load_proof(self):
         """Load proof from JSON (full structure) or legacy line1, line2, … format."""
@@ -2298,8 +2357,7 @@ class MainWindow(QMainWindow):
             try:
                 with open(filename, "r", encoding="utf-8") as f:
                     data = json.load(f)
-            except Exception as e:
-                QMessageBox.critical(self, "Error", f"Failed to load proof: {str(e)}")
+            except Exception:
                 return
 
             if _is_legacy_flat_proof_json(data):
@@ -2315,9 +2373,8 @@ class MainWindow(QMainWindow):
                         if i < len(self.edit_fields):
                             self.edit_fields[i].setText(str(data.get(keys[i], "") or ""))
                     self._reset_check_proof_button_style()
-                    QMessageBox.information(self, "Success", f"Proof loaded from {filename}")
-                except Exception as e:
-                    QMessageBox.critical(self, "Error", f"Failed to load proof: {str(e)}")
+                except Exception:
+                    pass
                 return
 
             try:
@@ -2353,9 +2410,8 @@ class MainWindow(QMainWindow):
                     if hasattr(self, "goal_justification_field") and self.goal_justification_field is not None:
                         self.goal_justification_field.setText(g.get("justification", "") or "")
                 self._reset_check_proof_button_style()
-                QMessageBox.information(self, "Success", f"Proof loaded from {filename}")
-            except Exception as e:
-                QMessageBox.critical(self, "Error", f"Failed to load proof: {str(e)}")
+            except Exception:
+                pass
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Tab:
