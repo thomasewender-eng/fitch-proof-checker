@@ -7,6 +7,7 @@ organization in `proof_model.py`.
 
 import re
 
+from fol_dialect import is_fol_atomic_term, is_fol_name, iter_dialect_names
 from predicate_parser import PredicateParser
 
 
@@ -207,6 +208,8 @@ class ProofValidator:
             "⊥E",
             "=E",
             "=I",
+            "∀E",
+            "@E",
         ]
 
         for rule in rules:
@@ -334,6 +337,12 @@ class ProofValidator:
             if len(referenced_lines) != 0:
                 return False, "=I does not cite any lines (use '=I' alone)"
             return self.validate_equality_introduction(line_number)
+        if rule in ["∀E", "@E"]:
+            if len(referenced_lines) != 1:
+                return False, "∀E requires exactly one cited line (e.g. ∀E1)"
+            return self.validate_universal_elimination(
+                line_number, referenced_lines[0]
+            )
         return None, f"Rule '{line.justification}' is not yet implemented"
 
     @staticmethod
@@ -567,7 +576,7 @@ class ProofValidator:
             return False
         lid = left.strip()
         rid = right.strip()
-        if not self._IDENT_TERM_RE.match(lid) or not self._IDENT_TERM_RE.match(rid):
+        if not is_fol_atomic_term(lid) or not is_fol_atomic_term(rid):
             return False
         compact = re.sub(r"\s+", "", s)
         return compact == f"{lid}={rid}"
@@ -594,6 +603,127 @@ class ProofValidator:
                 return expr
             return [head, var, self._substitute_term_in_parsed(body, old, new)]
         return expr
+
+    def _var_free_in_parsed(self, expr, var: str) -> bool:
+        if isinstance(expr, tuple) and len(expr) == 2:
+            return any(a == var for a in expr[1])
+        if not isinstance(expr, list) or not expr:
+            return False
+        head = expr[0]
+        if head in ("!", "¬"):
+            return self._var_free_in_parsed(expr[1], var)
+        if len(expr) == 3 and head in ("&", "∧", "|", "∨", "->", "→", "<->", "↔"):
+            return self._var_free_in_parsed(expr[1], var) or self._var_free_in_parsed(
+                expr[2], var
+            )
+        if len(expr) == 3 and head in ("∀", "@", "∃", "€"):
+            bound = expr[1]
+            body = expr[2]
+            if bound == var:
+                return False
+            return self._var_free_in_parsed(body, var)
+        return False
+
+    def _atom_free_for_var_in_parsed(self, expr, target_var: str, atom: str) -> bool:
+        """
+        True iff an atomic term `atom` may replace free `target_var` without capture
+        (∀atom / ∃atom must not bind a position where target_var is free).
+        """
+        if isinstance(expr, tuple):
+            return True
+        if not isinstance(expr, list) or not expr:
+            return True
+        head = expr[0]
+        if head in ("!", "¬"):
+            return self._atom_free_for_var_in_parsed(expr[1], target_var, atom)
+        if len(expr) == 3 and head in ("&", "∧", "|", "∨", "->", "→", "<->", "↔"):
+            return self._atom_free_for_var_in_parsed(
+                expr[1], target_var, atom
+            ) and self._atom_free_for_var_in_parsed(expr[2], target_var, atom)
+        if len(expr) == 3 and head in ("∀", "@", "∃", "€"):
+            bound = expr[1]
+            body = expr[2]
+            if bound == target_var:
+                return True
+            if bound == atom and self._var_free_in_parsed(body, target_var):
+                return False
+            return self._atom_free_for_var_in_parsed(body, target_var, atom)
+        return True
+
+    def _outer_universal(self, parsed):
+        """If `parsed` is ∀v(φ) (or @), return (v, φ); else None."""
+        if (
+            isinstance(parsed, list)
+            and len(parsed) == 3
+            and parsed[0] in ("∀", "@")
+        ):
+            return parsed[1], parsed[2]
+        return None
+
+    def _collect_arg_identifiers_in_parsed(self, expr):
+        """Names appearing as predicate arguments anywhere under `expr`."""
+        found = set()
+        if isinstance(expr, tuple) and len(expr) == 2:
+            for a in expr[1]:
+                if isinstance(a, str) and is_fol_atomic_term(a):
+                    found.add(a)
+            return found
+        if not isinstance(expr, list) or not expr:
+            return found
+        head = expr[0]
+        if head in ("!", "¬"):
+            found.update(self._collect_arg_identifiers_in_parsed(expr[1]))
+            return found
+        if len(expr) == 3 and head in ("&", "∧", "|", "∨", "->", "→", "<->", "↔"):
+            found.update(self._collect_arg_identifiers_in_parsed(expr[1]))
+            found.update(self._collect_arg_identifiers_in_parsed(expr[2]))
+            return found
+        if len(expr) == 3 and head in ("∀", "@", "∃", "€"):
+            found.update(self._collect_arg_identifiers_in_parsed(expr[2]))
+            return found
+        return found
+
+    def _check_universal_elimination(self, premise_stmt: str, conclusion_stmt: str):
+        """∀E: from ∀x φ infer φ[t/x] for some term t (here: single identifier) free for x."""
+        ps = self._strip_outer_grouping((premise_stmt or "").strip())
+        cs = self._strip_outer_grouping((conclusion_stmt or "").strip())
+        if not ps:
+            return False, "Cited line is empty"
+        try:
+            parsed_prem = self._predicate_parser.parse(ps)
+        except ValueError as e:
+            return False, f"Cannot parse the cited line as a formula: {e}"
+        try:
+            parsed_conc = self._predicate_parser.parse(cs)
+        except ValueError as e:
+            return False, f"Cannot parse the inferred sentence: {e}"
+
+        uni = self._outer_universal(parsed_prem)
+        if uni is None:
+            return (
+                False,
+                "∀E requires the cited line to be universally quantified at the outermost level "
+                "(e.g. ∀x Cube(x))",
+            )
+        bound_var, body = uni
+        candidates = self._collect_arg_identifiers_in_parsed(
+            body
+        ) | self._collect_arg_identifiers_in_parsed(parsed_conc)
+        # ∀E may only instantiate with individual constants (names), not variables.
+        name_atoms = {a for a in candidates if is_fol_name(a)}
+        name_atoms.update(iter_dialect_names())
+        for atom in sorted(name_atoms):
+            if not self._atom_free_for_var_in_parsed(body, bound_var, atom):
+                continue
+            inst = self._substitute_term_in_parsed(body, bound_var, atom)
+            if self._parsed_expressions_equal(inst, parsed_conc):
+                return True, "∀E rule correctly applied"
+        return (
+            False,
+            "The inferred sentence is not an instance of the cited universal formula by ∀E, "
+            "or the replacing term is not an allowed name (constants a-f or n1, n2, ...; "
+            "variables t-z may not be used as instances here)",
+        )
 
     def _parsed_expressions_equal(self, a, b) -> bool:
         if type(a) is not type(b):
@@ -671,6 +801,13 @@ class ProofValidator:
         left, right = self._split_top_level_equality(statement)
         if left is None or right is None:
             return False, "Inferred sentence is not an equality (use a single top-level '=')"
+        lt, rt = left.strip(), right.strip()
+        if not is_fol_atomic_term(lt) or not is_fol_atomic_term(rt):
+            return (
+                False,
+                "=I requires each side to be a single variable (t-z, optional digits) or "
+                "name (a-f, or n+digits)",
+            )
         if not self._statements_equivalent(left, right):
             return (
                 False,
@@ -1125,6 +1262,20 @@ class ProofValidator:
             inferred_line.statement, premise_line.statement
         )
 
+    def validate_universal_elimination(
+        self, conclusion_line_number, universal_line_number
+    ):
+        inferred_line = self.get_line_by_number(conclusion_line_number)
+        if not inferred_line:
+            return False, "One or more lines not found"
+        cites, err = self._cited_lines_ready([universal_line_number], inferred_line)
+        if cites is None:
+            return False, err
+        (univ_line,) = cites
+        return self._check_universal_elimination(
+            univ_line.statement, inferred_line.statement
+        )
+
     def validate_disjunction_introduction(self, conclusion_line_number, premise_line_number):
         inferred_line = self.get_line_by_number(conclusion_line_number)
         if not inferred_line:
@@ -1342,6 +1493,19 @@ class ProofValidator:
             formula_line.statement, identity_line.statement, goal_statement
         )
 
+    def validate_universal_elimination_for_goal(
+        self, goal_statement: str, universal_line_number: int
+    ):
+        cites, err = self._cited_lines_ready(
+            [universal_line_number], anchor_line=None
+        )
+        if cites is None:
+            return False, err
+        (univ_line,) = cites
+        return self._check_universal_elimination(
+            univ_line.statement, goal_statement
+        )
+
     def validate_reiteration_for_goal(self, goal_statement, source_line_number):
         source_line = self.get_line_by_number(source_line_number)
         if not source_line:
@@ -1457,6 +1621,12 @@ class ProofValidator:
             if len(referenced_lines) != 0:
                 return False, "=I does not cite any lines (use '=I' alone)."
             return self.validate_equality_introduction_for_goal(goal_statement)
+        if rule in ["∀E", "@E"]:
+            if len(referenced_lines) != 1:
+                return False, "∀E requires exactly one cited line (e.g. ∀E1)."
+            return self.validate_universal_elimination_for_goal(
+                goal_statement, referenced_lines[0]
+            )
         return False, f"Rule '{goal_justification}' is not yet implemented"
 
     def validate_conjunction_elimination_for_goal(self, goal_statement, premise_line_number):

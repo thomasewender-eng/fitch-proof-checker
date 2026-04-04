@@ -450,8 +450,22 @@ class MainWindow(QMainWindow):
                 button.setToolTip("Conjunction introduction — conclusion is A ∧ B; cite both lines, e.g. ∧I1,2")
             if rule == "∧E":
                 button.setToolTip("Conjunction elimination — from A ∧ B infer one conjunct; cite the conjunction, e.g. ∧E1")
+            if rule == "→I":
+                button.setToolTip(
+                    "Implication introduction — after a subproof that assumes A and contains B, "
+                    "conclude A→B on the next line; use →I with no line cites (the checker uses the "
+                    "subproof that ends on the line above)."
+                )
+            if rule == "→E":
+                button.setToolTip(
+                    "Implication elimination (modus ponens) — from A→B and A infer B; cite both lines "
+                    "in any order, e.g. →E1,2"
+                )
             if rule == "∨I":
-                button.setToolTip("Disjunction introduction")
+                button.setToolTip(
+                    "Disjunction introduction — from A infer A∨B or B∨A; cite the line that matches "
+                    "one disjunct of your conclusion, e.g. ∨I1"
+                )
             if rule == "∨E":
                 button.setToolTip(
                     "Disjunction elimination — cite the disjunction, then one subproof "
@@ -468,7 +482,10 @@ class MainWindow(QMainWindow):
                     "infer the other side, e.g. ↔E 1,2"
                 )
             if rule == "=I":
-                button.setToolTip("Equality introduction")
+                button.setToolTip(
+                    "Equality introduction (reflexivity) — conclude t=t for any term t; use =I with "
+                    "no line cites, e.g. =I"
+                )
             if rule == "=E":
                 button.setToolTip(
                     "Equality elimination — substitute one side of the second identity "
@@ -494,6 +511,27 @@ class MainWindow(QMainWindow):
                 button.setToolTip(
                     "Contradiction elimination (ex falso) — from ⊥ infer any sentence; "
                     "cite the ⊥ line, e.g. ⊥E1"
+                )
+            if rule == "∀I":
+                button.setToolTip(
+                    "Universal introduction — textbook rule: conclude ∀x φ from a subproof with a fresh "
+                    "name; proof checking for ∀I is not implemented yet in this app."
+                )
+            if rule == "∀E":
+                button.setToolTip(
+                    "Universal elimination — from ∀v φ (outermost ∀; v must be t-z, optional digits) infer φ "
+                    "with every free v replaced by one name (constants a-f or n1, n2, ...); variables are not "
+                    "allowed as instances. Cite only the universal line, e.g. ∀E1 or @E1 (@ for ∀ in formulas)."
+                )
+            if rule == "∃I":
+                button.setToolTip(
+                    "Existential introduction — from φ(t) infer ∃x φ(x); proof checking for ∃I is "
+                    "not implemented yet in this app."
+                )
+            if rule == "∃E":
+                button.setToolTip(
+                    "Existential elimination — cite ∃x φ and a subproof assuming φ with a fresh name; "
+                    "proof checking for ∃E is not implemented yet in this app."
                 )
             button.clicked.connect(lambda checked, r=rule: self.insert_rule(r))
             rules_grid.addWidget(button, row, col)
@@ -527,8 +565,8 @@ class MainWindow(QMainWindow):
             '¬': "Negation (¬)\nShortcut: !",
             '→': "Implication (→)\nShortcut: ->",
             '↔': "Biconditional (↔)\nShortcut: <->",
-            '∀': "Universal quantifier (∀)\nShortcut: @",
-            '∃': "Existential quantifier (∃)\nShortcut: €",
+            '∀': "Universal quantifier (∀)\nShortcut: @\nBind only t, u, v, w, x, y, z (optional digits).",
+            '∃': "Existential quantifier (∃)\nShortcut: €\nBind only t, u, v, w, x, y, z (optional digits).",
             '⊥': "Contradiction (⊥)\nShortcut: X (capital X)",
             '=': "Equality (=)\nShortcut: =",
         }

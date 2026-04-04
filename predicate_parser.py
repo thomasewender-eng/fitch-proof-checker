@@ -2,6 +2,8 @@
 
 import re
 from typing import List, Union, Tuple
+
+from fol_dialect import validate_predicate_argument, validate_quantifier_variable
 from predicate_registry import predicate_registry
 
 class PredicateParser:
@@ -50,7 +52,8 @@ class PredicateParser:
             if len(tokens) < 3:
                 raise ValueError(f"Invalid syntax for universal quantifier {tokens[0]}")
             variable = tokens[1]
-            
+            validate_quantifier_variable(variable, context="universal quantifier")
+
             # Check if the next token is another quantifier (nested quantifiers)
             if len(tokens) > 2 and tokens[2] in ['∀', '@', '∃', '€']:
                 # Parse the nested quantifier as the quantified formula
@@ -86,7 +89,8 @@ class PredicateParser:
             if len(tokens) < 3:
                 raise ValueError(f"Invalid syntax for existential quantifier {tokens[0]}")
             variable = tokens[1]
-            
+            validate_quantifier_variable(variable, context="existential quantifier")
+
             # Check if the next token is another quantifier (nested quantifiers)
             if len(tokens) > 2 and tokens[2] in ['∀', '@', '∃', '€']:
                 # Parse the nested quantifier as the quantified formula
@@ -133,9 +137,10 @@ class PredicateParser:
             else:
                 raise ValueError(f"Mismatched parentheses in predicate {predicate}")
             args = tokens[2:closing_paren_index]
-            print(f"DEBUG: Parser - predicate {predicate}, tokens: {tokens}, args: {args}, closing_paren_index: {closing_paren_index}")  # DEBUG
             # Remove commas if present (not used in your grammar, but just in case)
             args = [arg for arg in args if arg != ',']
+            for arg in args:
+                validate_predicate_argument(arg)
             rest = tokens[closing_paren_index+1:]
             expected_args = self.predicates[predicate]
             if len(args) != expected_args:
