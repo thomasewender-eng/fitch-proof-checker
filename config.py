@@ -138,8 +138,10 @@ STYLES = {
         }}
     """,
 
+    # Only the outer panel — do not use bare QWidget {{ }}, or QScrollBar descendants
+    # inherit border/padding/background and scrollbar thumbs can disappear on Windows.
     'panel_sidebar': f"""
-        QWidget {{
+        QWidget#LogicPanelSidebar {{
             background-color: {COLORS['sidebar_bg']};
             border: 1px solid {COLORS['border']};
             border-radius: 10px;
@@ -158,12 +160,17 @@ STYLES = {
         }}
     """,
 
-    # Track + navy thumb — high contrast so the handle stays visible on Windows (Fusion style).
+    # Viewport chrome for proof scroll areas (scrollbar paint is on verticalScrollBar(); see scroll_bar_vertical).
     'scroll_area': f"""
-        QScrollArea {{
+        QScrollArea#ProofScrollArea {{
             background-color: {COLORS['background_white']};
             border: none;
         }}
+    """,
+
+    # Applied with setStyleSheet on each QScrollArea.verticalScrollBar() so ancestor
+    # panel styles cannot suppress the handle (especially under QWidget#LogicPanelSidebar).
+    'scroll_bar_vertical': f"""
         QScrollBar:vertical {{
             border: none;
             background-color: {COLORS['background_light']};

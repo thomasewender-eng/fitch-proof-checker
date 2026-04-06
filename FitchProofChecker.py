@@ -270,6 +270,21 @@ class MainWindow(QMainWindow):
         
         self.initUI()
 
+    def _proof_scroll_area(self, content_widget, min_height):
+        """Same QScrollArea setup and styling as the inferred-proof list (shared with logic palette)."""
+        scroll = QScrollArea()
+        scroll.setObjectName("ProofScrollArea")
+        scroll.setWidget(content_widget)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        scroll.setStyleSheet(config.STYLES["scroll_area"])
+        scroll.verticalScrollBar().setStyleSheet(config.STYLES["scroll_bar_vertical"])
+        scroll.setMinimumHeight(min_height)
+        scroll.setSizePolicy(QSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding))
+        return scroll
+
     def initUI(self):
         self.setWindowTitle(config.APP_NAME + " (v" + config.APP_VERSION + ")" )
         self.setGeometry(
@@ -367,16 +382,8 @@ class MainWindow(QMainWindow):
         self.edit_fields_container.setContentsMargins(0, 0, 0, 0)
         self.edit_fields_container.setSpacing(0)
 
-        self.inferred_scroll = QScrollArea()
-        self.inferred_scroll.setWidget(self._inferred_scroll_content)
-        self.inferred_scroll.setWidgetResizable(True)
-        self.inferred_scroll.setFrameShape(QFrame.NoFrame)
-        self.inferred_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.inferred_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        self.inferred_scroll.setStyleSheet(config.STYLES["scroll_area"])
-        self.inferred_scroll.setMinimumHeight(config.INFERRED_SECTION_SCROLL_MIN_HEIGHT)
-        self.inferred_scroll.setSizePolicy(
-            QSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
+        self.inferred_scroll = self._proof_scroll_area(
+            self._inferred_scroll_content, config.INFERRED_SECTION_SCROLL_MIN_HEIGHT
         )
         proof_input_layout.addWidget(self.inferred_scroll, 1)
 
@@ -514,6 +521,7 @@ class MainWindow(QMainWindow):
 
         # Right Panel: Logic Palette (1/3 of width)
         logic_panel = QWidget()
+        logic_panel.setObjectName("LogicPanelSidebar")
         logic_panel.setStyleSheet(config.STYLES["panel_sidebar"])
         logic_panel.setMinimumWidth(config.LOGIC_PANEL_MIN_WIDTH)
         self.right_layout = QVBoxLayout()
@@ -645,7 +653,7 @@ class MainWindow(QMainWindow):
             button.clicked.connect(lambda checked, r=rule: self.insert_rule(r))
             rules_grid.addWidget(button, row, col)
 
-        rules_scroll = self._palette_scroll_area(
+        rules_scroll = self._proof_scroll_area(
             rules_inner, config.PALETTE_RULES_SCROLL_MIN_HEIGHT
         )
         self.right_layout.addWidget(rules_scroll, 1)
@@ -691,7 +699,7 @@ class MainWindow(QMainWindow):
             button.clicked.connect(lambda checked, op=operator_map[operator]: self.insert_operator(op))
             logical_grid.addWidget(button, row, col)
 
-        operators_scroll = self._palette_scroll_area(
+        operators_scroll = self._proof_scroll_area(
             operators_inner, config.PALETTE_OPERATORS_SCROLL_MIN_HEIGHT
         )
         self.right_layout.addWidget(operators_scroll, 1)
@@ -722,7 +730,7 @@ class MainWindow(QMainWindow):
             button.clicked.connect(lambda checked, p=predicate: self.insert_predicate(p))
             predicate_grid.addWidget(button, row, col)
 
-        predicates_scroll = self._palette_scroll_area(
+        predicates_scroll = self._proof_scroll_area(
             predicates_inner, config.PALETTE_PREDICATES_SCROLL_MIN_HEIGHT
         )
         self.right_layout.addWidget(predicates_scroll, 1)
@@ -739,19 +747,6 @@ class MainWindow(QMainWindow):
         # Set initial focus to the first input field
         if self.edit_fields:
             self.edit_fields[0].setFocus()
-
-    def _palette_scroll_area(self, content_widget, min_height):
-        """Vertical scroll for a right-panel palette block (rules, operators, or predicates)."""
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setWidget(content_widget)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        scroll.setStyleSheet(config.STYLES["scroll_area"])
-        scroll.setMinimumHeight(min_height)
-        scroll.setSizePolicy(QSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding))
-        return scroll
 
     def add_subproof(self, insert_after_index=None):
         """Add a new subproof with indentation"""
