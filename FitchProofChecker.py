@@ -515,14 +515,16 @@ class MainWindow(QMainWindow):
         # Right Panel: Logic Palette (1/3 of width)
         logic_panel = QWidget()
         logic_panel.setStyleSheet(config.STYLES["panel_sidebar"])
+        logic_panel.setMinimumWidth(config.LOGIC_PANEL_MIN_WIDTH)
         self.right_layout = QVBoxLayout()
+        self.right_layout.setSpacing(8)
         logic_panel.setLayout(self.right_layout)
 
-        # Fitch rules section
-        rules_widget = QWidget()
-        rules_widget.setStyleSheet(config.STYLES["input_widget"])
+        # Fitch rules section (scrollable)
+        rules_inner = QWidget()
+        rules_inner.setStyleSheet(config.STYLES["input_widget"])
         rules_layout = QVBoxLayout()
-        rules_widget.setLayout(rules_layout)
+        rules_inner.setLayout(rules_layout)
 
         rules_label = QLabel("Fitch Rules:")
         rules_label.setStyleSheet(config.STYLES["section_label_md"])
@@ -643,13 +645,16 @@ class MainWindow(QMainWindow):
             button.clicked.connect(lambda checked, r=rule: self.insert_rule(r))
             rules_grid.addWidget(button, row, col)
 
-        self.right_layout.addWidget(rules_widget)
+        rules_scroll = self._palette_scroll_area(
+            rules_inner, config.PALETTE_RULES_SCROLL_MIN_HEIGHT
+        )
+        self.right_layout.addWidget(rules_scroll, 1)
 
-        # Logical operators section
-        operators_widget = QWidget()
-        operators_widget.setStyleSheet(config.STYLES["input_widget"])
+        # Logical operators section (scrollable)
+        operators_inner = QWidget()
+        operators_inner.setStyleSheet(config.STYLES["input_widget"])
         operators_layout = QVBoxLayout()
-        operators_widget.setLayout(operators_layout)
+        operators_inner.setLayout(operators_layout)
 
         logical_operators_label = QLabel("Logical Operators:")
         logical_operators_label.setStyleSheet(config.STYLES["section_label_md"])
@@ -686,13 +691,16 @@ class MainWindow(QMainWindow):
             button.clicked.connect(lambda checked, op=operator_map[operator]: self.insert_operator(op))
             logical_grid.addWidget(button, row, col)
 
-        self.right_layout.addWidget(operators_widget)
+        operators_scroll = self._palette_scroll_area(
+            operators_inner, config.PALETTE_OPERATORS_SCROLL_MIN_HEIGHT
+        )
+        self.right_layout.addWidget(operators_scroll, 1)
 
-        # Predicates section
-        predicates_widget = QWidget()
-        predicates_widget.setStyleSheet(config.STYLES["input_widget"])
+        # Predicates section (scrollable)
+        predicates_inner = QWidget()
+        predicates_inner.setStyleSheet(config.STYLES["input_widget"])
         predicates_layout = QVBoxLayout()
-        predicates_widget.setLayout(predicates_layout)
+        predicates_inner.setLayout(predicates_layout)
 
         predicate_buttons_label = QLabel("Predicates:")
         predicate_buttons_label.setStyleSheet(config.STYLES["section_label_md"])
@@ -714,7 +722,10 @@ class MainWindow(QMainWindow):
             button.clicked.connect(lambda checked, p=predicate: self.insert_predicate(p))
             predicate_grid.addWidget(button, row, col)
 
-        self.right_layout.addWidget(predicates_widget)
+        predicates_scroll = self._palette_scroll_area(
+            predicates_inner, config.PALETTE_PREDICATES_SCROLL_MIN_HEIGHT
+        )
+        self.right_layout.addWidget(predicates_scroll, 1)
 
         # Add logic panel to main layout (1/3 of width)
         main_layout.addWidget(logic_panel, 1)
@@ -728,6 +739,19 @@ class MainWindow(QMainWindow):
         # Set initial focus to the first input field
         if self.edit_fields:
             self.edit_fields[0].setFocus()
+
+    def _palette_scroll_area(self, content_widget, min_height):
+        """Vertical scroll for a right-panel palette block (rules, operators, or predicates)."""
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(content_widget)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        scroll.setStyleSheet(config.STYLES["scroll_area"])
+        scroll.setMinimumHeight(min_height)
+        scroll.setSizePolicy(QSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding))
+        return scroll
 
     def add_subproof(self, insert_after_index=None):
         """Add a new subproof with indentation"""

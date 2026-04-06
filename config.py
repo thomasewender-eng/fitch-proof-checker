@@ -33,6 +33,17 @@ GOAL_SECTION_TOP_SPACING = 20
 # Minimum visible height for the scroll region that lists inferred proof lines
 INFERRED_SECTION_SCROLL_MIN_HEIGHT = 140
 
+# Right-hand logic palette (Fitch rules / operators / predicates) — readable on 1080p projection
+LOGIC_PANEL_MIN_WIDTH = 300
+PALETTE_SECTION_HEADER_FONT_SIZE = 14
+PALETTE_RULE_BUTTON_FONT_SIZE = 13
+PALETTE_LOGIC_BUTTON_FONT_SIZE = 14
+PALETTE_PREDICATE_BUTTON_FONT_SIZE = 13
+# Minimum height per scroll region so text stays legible when the window is short
+PALETTE_RULES_SCROLL_MIN_HEIGHT = 170
+PALETTE_OPERATORS_SCROLL_MIN_HEIGHT = 115
+PALETTE_PREDICATES_SCROLL_MIN_HEIGHT = 140
+
 # Button Sizes
 BUTTON_SIZE_SMALL = (30, 30)
 BUTTON_SIZE_MEDIUM = (35, 35)
@@ -463,10 +474,10 @@ STYLES = {
             background-color: {COLORS['rust']};
             color: {COLORS['text_light']};
             border: none;
-            padding: 8px;
+            padding: 9px;
             border-radius: 8px;
             font-weight: bold;
-            font-size: 12px;
+            font-size: {PALETTE_LOGIC_BUTTON_FONT_SIZE}px;
         }}
         QPushButton:hover {{
             background-color: {COLORS['rust_hover']};
@@ -478,10 +489,10 @@ STYLES = {
             background-color: {COLORS['navy']};
             color: {COLORS['text_light']};
             border: none;
-            padding: 8px;
+            padding: 9px;
             border-radius: 8px;
             font-weight: bold;
-            font-size: 12px;
+            font-size: {PALETTE_RULE_BUTTON_FONT_SIZE}px;
         }}
         QPushButton:hover {{
             background-color: {COLORS['navy_hover']};
@@ -493,10 +504,10 @@ STYLES = {
             background-color: {COLORS['forest']};
             color: {COLORS['text_light']};
             border: none;
-            padding: 6px 10px;
+            padding: 8px 14px;
             border-radius: 8px;
             font-weight: bold;
-            font-size: 11px;
+            font-size: {PALETTE_PREDICATE_BUTTON_FONT_SIZE}px;
         }}
         QPushButton:hover {{
             background-color: {COLORS['forest_hover']};
@@ -556,7 +567,7 @@ STYLES = {
         font-weight: bold;
         color: {COLORS['text_muted_header']};
         margin-bottom: 5px;
-        font-size: {SECTION_HEADER_FONT_SIZE}px;
+        font-size: {PALETTE_SECTION_HEADER_FONT_SIZE}px;
         letter-spacing: 0.03em;
     """,
 
