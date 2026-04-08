@@ -718,8 +718,8 @@ class MainWindow(QMainWindow):
         predicate_grid = QGridLayout()
         predicates_layout.addLayout(predicate_grid)
 
-        # Get predicates from the centralized registry
-        predicates = predicate_registry.get_predicates()
+        # Get UI-visible predicates from the centralized registry
+        predicates = predicate_registry.get_palette_predicates()
 
         # Create buttons in a 2-column grid
         for i, (predicate, arity) in enumerate(predicates.items()):

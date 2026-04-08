@@ -10,16 +10,30 @@ class PredicateRegistry:
             'P': 1,
             'Q': 1,
             'R': 1,
+            'A': 1,
+            'B': 1,
+            'C': 1,
+            'D': 1,
             'Cube': 1, 'Tet': 1, 'Dodec': 1,
             'Small': 1, 'Medium': 1, 'Large': 1,
             'LeftOf': 2, 'RightOf': 2, 'FrontOf': 2, 'BackOf': 2,
             'SameCol': 2, 'SameRow': 2, 'Between': 3, 'Adjoins': 2,
             'Smaller': 2, 'SameSize': 2, 'Larger': 2
         }
+        # Predicates allowed in formulas but intentionally hidden from the UI palette.
+        self._hidden_predicates = {'P', 'Q', 'R', 'A', 'B', 'C', 'D'}
     
     def get_predicates(self):
         """Get all predicates as a dictionary {name: arity}"""
         return self._predicates.copy()
+
+    def get_palette_predicates(self):
+        """Get predicates shown in the UI palette (excludes hidden scheme predicates)."""
+        return {
+            name: arity
+            for name, arity in self._predicates.items()
+            if name not in self._hidden_predicates
+        }
     
     def get_predicate_names(self):
         """Get list of all predicate names"""

@@ -7,12 +7,11 @@ for the Fitch Proof Checker application.
 
 Author: Thomas Ewender
 Date: 2026-03-28
-Version: 0.1
 """
 
 # Application Configuration
 APP_NAME = "Fitch Proof Checker"
-APP_VERSION = "0.8"
+APP_VERSION = "0.81"
 APP_AUTHOR = "Thomas Ewender"
 APP_DESCRIPTION = "A PyQt5-based application for checking Fitch-style natural deduction proofs"
 

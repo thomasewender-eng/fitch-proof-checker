@@ -52,7 +52,7 @@ class PredicateEvaluator:
         print(f"DEBUG: Evaluating predicate {predicate} with args {args}")  # DEBUG
         args = [arg.lower() for arg in args]
 
-        if predicate in ('P', 'Q', 'R'):
+        if predicate in ('P', 'Q', 'R', 'A', 'B', 'C', 'D'):
             raise ValueError(
                 f"Predicate '{predicate}' is for proof checking only; it is not evaluated in Tarski's World."
             )
