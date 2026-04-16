@@ -125,7 +125,13 @@ class Proof:
         else:
             subproof.lines.append(line)
 
-    def add_line(self, statement, justification, insert_after=None):
+    def add_line(
+        self,
+        statement,
+        justification,
+        insert_after=None,
+        target_subproof="auto",
+    ):
         line = ProofLine(self.next_line_number, statement, justification, "inferred")
         if insert_after is None:
             self.lines.append(line)
@@ -137,37 +143,54 @@ class Proof:
                 self.lines.append(line)
 
         prev = self.get_line_by_number(insert_after) if insert_after is not None else None
-        target_subproof = None
+        resolved_subproof = None
+        if target_subproof == "auto":
+            if prev is not None:
+                if prev.line_type == "subproof_start" and getattr(prev, "subproof", None):
+                    resolved_subproof = prev.subproof
+                elif prev.parent_subproof is not None:
+                    resolved_subproof = prev.parent_subproof
+        else:
+            resolved_subproof = target_subproof
 
-        if self.current_subproof is not None:
-            target_subproof = self.current_subproof
-        elif prev is not None:
-            if prev.line_type == "subproof_start" and getattr(prev, "subproof", None):
-                target_subproof = prev.subproof
-            elif prev.parent_subproof is not None:
-                target_subproof = prev.parent_subproof
-
-        if target_subproof is None:
+        if resolved_subproof is None:
             line.parent_subproof = None
         elif insert_after is None:
-            line.parent_subproof = target_subproof
-            target_subproof.lines.append(line)
+            line.parent_subproof = resolved_subproof
+            resolved_subproof.lines.append(line)
         elif prev is None:
-            line.parent_subproof = target_subproof
-            target_subproof.lines.append(line)
-        elif prev is target_subproof.start_line or prev in target_subproof.lines:
-            self._attach_inferred_in_subproof(target_subproof, line, prev)
+            line.parent_subproof = resolved_subproof
+            resolved_subproof.lines.append(line)
+        elif prev is resolved_subproof.start_line or prev in resolved_subproof.lines:
+            self._attach_inferred_in_subproof(resolved_subproof, line, prev)
         else:
-            line.parent_subproof = target_subproof
-            target_subproof.lines.append(line)
+            line.parent_subproof = resolved_subproof
+            resolved_subproof.lines.append(line)
 
         self.renumber_lines()
         return line
 
-    def start_subproof(self, statement, justification, insert_after=None, fresh_constant=None):
+    def start_subproof(
+        self,
+        statement,
+        justification,
+        insert_after=None,
+        fresh_constant=None,
+        parent_subproof="auto",
+    ):
+        prev = self.get_line_by_number(insert_after) if insert_after is not None else None
+        if parent_subproof == "auto":
+            resolved_parent = None
+            if prev is not None:
+                if prev.line_type == "subproof_start" and getattr(prev, "subproof", None):
+                    resolved_parent = prev.subproof
+                elif prev.parent_subproof is not None:
+                    resolved_parent = prev.parent_subproof
+        else:
+            resolved_parent = parent_subproof
         parent_start = (
-            self.current_subproof.start_line.line_number
-            if self.current_subproof and self.current_subproof.start_line
+            resolved_parent.start_line.line_number
+            if resolved_parent and resolved_parent.start_line
             else None
         )
         print(
@@ -181,9 +204,9 @@ class Proof:
             "subproof_start",
             fresh_constant=fresh_constant,
         )
-        subproof = Subproof(line, self.current_subproof)
+        subproof = Subproof(line, resolved_parent)
         line.subproof = subproof
-        line.parent_subproof = self.current_subproof
+        line.parent_subproof = resolved_parent
 
         if insert_after is None:
             self.lines.append(line)
@@ -194,11 +217,11 @@ class Proof:
             else:
                 self.lines.append(line)
 
-        if self.current_subproof:
-            self.current_subproof.add_line(line)
+        if resolved_parent:
+            resolved_parent.add_line(line)
 
         self.subproofs.append(subproof)
-        self.current_subproof = subproof
+        self.current_subproof = None
         self.renumber_lines()
         print(
             f"[Subproof] opened subproof at line {line.line_number} "

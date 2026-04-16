@@ -151,7 +151,9 @@ class InferredBetweenStrip(QWidget):
         self._btn_finish_line = QPushButton("⊣+")
         self._btn_finish_line.setFixedSize(*sz)
         self._btn_finish_line.setStyleSheet(config.STYLES["inferred_between_icon_finish_line"])
-        self._btn_finish_line.setToolTip("Finish current subproof, add line at outer level")
+        self._btn_finish_line.setToolTip(
+            "Append line inside the subproof above this gap"
+        )
         self._btn_finish_line.clicked.connect(
             lambda: self._main_window.finish_subproof_add_line_at_between(self._after_index)
         )
@@ -159,7 +161,9 @@ class InferredBetweenStrip(QWidget):
         self._btn_finish_new = QPushButton("⊣⊢")
         self._btn_finish_new.setFixedSize(*sz)
         self._btn_finish_new.setStyleSheet(config.STYLES["inferred_between_icon_finish_new"])
-        self._btn_finish_new.setToolTip("Finish current subproof, start another subproof")
+        self._btn_finish_new.setToolTip(
+            "Start sibling subproof one level above the line above"
+        )
         self._btn_finish_new.clicked.connect(
             lambda: self._main_window.finish_subproof_start_new_at_between(self._after_index)
         )
@@ -1007,12 +1011,17 @@ class MainWindow(QMainWindow):
         else:
             self.add_subproof_new()
 
-    def add_subproof_new(self, insert_after_line=None):
+    def add_subproof_new(self, insert_after_line=None, parent_subproof="auto"):
         """Add a new subproof using the proof structure"""
-        print(f"[Subproof/UI] add_subproof_new(insert_after_line={insert_after_line})")
+        print(
+            f"[Subproof/UI] add_subproof_new(insert_after_line={insert_after_line}, "
+            f"parent_subproof={'auto' if parent_subproof == 'auto' else 'explicit'})"
+        )
         if len(self.proof.lines) < self.max_fields:
             # Create the subproof
-            line, subproof = self.proof.start_subproof("", "", insert_after_line)
+            line, subproof = self.proof.start_subproof(
+                "", "", insert_after_line, parent_subproof=parent_subproof
+            )
             insert_pos = self.proof.lines.index(line)
 
             # Create UI for the subproof start line
@@ -1417,23 +1426,13 @@ class MainWindow(QMainWindow):
                     break
 
     def update_subproof_buttons(self):
-        """Update the visibility of subproof-related buttons based on current context"""
-        if self.proof.current_subproof:
-            # We're in a subproof - show subproof buttons, hide regular buttons
-            self.add_field_button.setVisible(False)
-            self.add_subproof_button.setVisible(False)
-            self.add_subproof_line_button.setVisible(True)
-            self.add_nested_subproof_button.setVisible(True)
-            self.finish_subproof_line_button.setVisible(True)
-            self.finish_subproof_new_button.setVisible(True)
-        else:
-            # We're in the main proof - show regular buttons, hide subproof buttons
-            self.add_field_button.setVisible(True)
-            self.add_subproof_button.setVisible(True)
-            self.add_subproof_line_button.setVisible(False)
-            self.add_nested_subproof_button.setVisible(False)
-            self.finish_subproof_line_button.setVisible(False)
-            self.finish_subproof_new_button.setVisible(False)
+        """Top toolbar is scope-neutral; subproof scope is chosen from between-line controls."""
+        self.add_field_button.setVisible(True)
+        self.add_subproof_button.setVisible(True)
+        self.add_subproof_line_button.setVisible(False)
+        self.add_nested_subproof_button.setVisible(False)
+        self.finish_subproof_line_button.setVisible(False)
+        self.finish_subproof_new_button.setVisible(False)
 
     def finish_subproof_add_line(self):
         """Finish current subproof and add a line at the upper level"""
@@ -1981,6 +1980,20 @@ class MainWindow(QMainWindow):
                 if ng != gj:
                     self.goal_justification_field.setText(ng)
 
+    def _line_innermost_scope(self, line):
+        """Innermost scope containing `line` (or None for top level)."""
+        if line is None:
+            return None
+        if line.line_type == "subproof_start" and getattr(line, "subproof", None):
+            return line.subproof
+        return getattr(line, "parent_subproof", None)
+
+    def _scope_of_next_line(self, after_index: int):
+        """Scope of the line below a between-gap; determines insertion scope for that position."""
+        if after_index < 0 or after_index >= len(self.proof.lines) - 1:
+            return None
+        return self._line_innermost_scope(self.proof.lines[after_index + 1])
+
     def insert_inferred_line_between(self, after_index: int):
         """Insert an inferred line between proof.lines[after_index] and proof.lines[after_index + 1]."""
         if len(self.proof.lines) >= self.max_fields:
@@ -1991,7 +2004,10 @@ class MainWindow(QMainWindow):
         threshold = self.proof.lines[after_index].line_number
         self._bump_justifications_after_threshold(threshold)
         self.sync_proof_with_ui()
-        line = self.proof.add_line("", "", insert_after=threshold)
+        target_scope = self._scope_of_next_line(after_index)
+        line = self.proof.add_line(
+            "", "", insert_after=threshold, target_subproof=target_scope
+        )
         insert_pos = self.proof.lines.index(line)
         ui = self.create_ui_for_proof_line(
             line, insert_position=insert_pos, defer_inferred_row_layout=True
@@ -2015,31 +2031,53 @@ class MainWindow(QMainWindow):
         threshold = self.proof.lines[after_index].line_number
         self._bump_justifications_after_threshold(threshold)
         self.sync_proof_with_ui()
-        self.add_subproof_new(insert_after_line=threshold)
+        parent_scope = self._scope_of_next_line(after_index)
+        self.add_subproof_new(insert_after_line=threshold, parent_subproof=parent_scope)
 
     def finish_subproof_add_line_at_between(self, after_index: int):
-        """Match toolbar ⊣+: close innermost subproof containing the line above the gap, then add a line."""
+        """Insert a line in the subproof that contains the line above the gap."""
         if after_index < 0 or after_index >= len(self.proof.lines):
+            return
+        if len(self.proof.lines) >= self.max_fields:
             return
         self.sync_proof_with_ui()
         anchor = self.proof.lines[after_index]
-        sp = self.proof.get_subproof_for_line(anchor.line_number)
-        if sp is None:
+        target_scope = self._line_innermost_scope(anchor)
+        if target_scope is None:
             return
-        self.proof.current_subproof = sp
-        self.finish_subproof_add_line()
+        threshold = anchor.line_number
+        self._bump_justifications_after_threshold(threshold)
+        self.sync_proof_with_ui()
+        line = self.proof.add_line(
+            "", "", insert_after=threshold, target_subproof=target_scope
+        )
+        insert_pos = self.proof.lines.index(line)
+        ui = self.create_ui_for_proof_line(
+            line, insert_position=insert_pos, defer_inferred_row_layout=True
+        )
+        self.proof.renumber_lines()
+        self.update_all_ui_line_numbers()
+        self.refresh_inferred_section_layout()
+        self.update_tab_order()
+        self.update_add_button_state()
+        self._focus_statement_field(ui.get("field"))
 
     def finish_subproof_start_new_at_between(self, after_index: int):
-        """Match toolbar ⊣⊢: close innermost subproof containing the line above the gap, then start a new subproof."""
+        """Start a sibling subproof one scope above the line above the gap."""
         if after_index < 0 or after_index >= len(self.proof.lines):
             return
         self.sync_proof_with_ui()
         anchor = self.proof.lines[after_index]
-        sp = self.proof.get_subproof_for_line(anchor.line_number)
-        if sp is None:
+        anchor_scope = self._line_innermost_scope(anchor)
+        if anchor_scope is None:
             return
-        self.proof.current_subproof = sp
-        self.finish_subproof_start_new()
+        threshold = anchor.line_number
+        self._bump_justifications_after_threshold(threshold)
+        self.sync_proof_with_ui()
+        self.add_subproof_new(
+            insert_after_line=threshold,
+            parent_subproof=anchor_scope.parent_subproof,
+        )
 
     def remove_proof_line(self, proof_line):
         """Remove a proof line and its UI elements"""

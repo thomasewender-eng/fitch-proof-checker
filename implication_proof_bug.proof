@@ -1,0 +1,67 @@
+{
+  "format_version": 2,
+  "premises": [],
+  "lines": [
+    {
+      "line_number": 1,
+      "statement": "((P→Q)∧(Q→R))",
+      "justification": "",
+      "line_type": "subproof_start",
+      "parent_subproof_start_line": null,
+      "subproof": {
+        "depth": 0,
+        "parent_subproof": null
+      }
+    },
+    {
+      "line_number": 2,
+      "statement": "P→Q",
+      "justification": "∧E1",
+      "line_type": "inferred",
+      "parent_subproof_start_line": 1
+    },
+    {
+      "line_number": 3,
+      "statement": "Q→R",
+      "justification": "∧E1",
+      "line_type": "inferred",
+      "parent_subproof_start_line": 1
+    },
+    {
+      "line_number": 4,
+      "statement": "P",
+      "justification": "",
+      "line_type": "subproof_start",
+      "parent_subproof_start_line": 1,
+      "subproof": {
+        "depth": 1,
+        "parent_subproof": 1
+      }
+    },
+    {
+      "line_number": 5,
+      "statement": "Q",
+      "justification": "→E2,4",
+      "line_type": "inferred",
+      "parent_subproof_start_line": 4
+    },
+    {
+      "line_number": 6,
+      "statement": "R",
+      "justification": "→E5,3",
+      "line_type": "inferred",
+      "parent_subproof_start_line": 4
+    },
+    {
+      "line_number": 7,
+      "statement": "(P→R)",
+      "justification": "→I4-6",
+      "line_type": "inferred",
+      "parent_subproof_start_line": 1
+    }
+  ],
+  "goal": {
+    "statement": "((P→Q)∧(Q→R))→(P→R)",
+    "justification": "→I1-7"
+  }
+}
