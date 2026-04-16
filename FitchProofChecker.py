@@ -152,7 +152,7 @@ class InferredBetweenStrip(QWidget):
         self._btn_finish_line.setFixedSize(*sz)
         self._btn_finish_line.setStyleSheet(config.STYLES["inferred_between_icon_finish_line"])
         self._btn_finish_line.setToolTip(
-            "Append line inside the subproof above this gap"
+            "Add line after subproof (one level up from the line above)"
         )
         self._btn_finish_line.clicked.connect(
             lambda: self._main_window.finish_subproof_add_line_at_between(self._after_index)
@@ -392,7 +392,7 @@ class MainWindow(QMainWindow):
         proof_input_layout.addWidget(self.inferred_scroll, 1)
 
         # Create check proof button first (but don't add to layout yet)
-        check_proof_button = QPushButton("Check Proof")
+        check_proof_button = QPushButton("Check Goal")
         check_proof_button.setStyleSheet(config.STYLES["check_button_neutral"])
         check_proof_button.setFocusPolicy(Qt.StrongFocus)
         check_proof_button.clicked.connect(self.check_proof)
@@ -463,7 +463,7 @@ class MainWindow(QMainWindow):
         proof_input_layout.addLayout(self.buttons_layout)
         proof_input_layout.addSpacing(config.GOAL_SECTION_TOP_SPACING)
 
-        # Create goal field container (single row: G. | bar | statement | rule | indicator | spacer)
+        # Create goal field container (single row: G. | bar | statement | indicator | spacer)
         goal_widget = QWidget()
         goal_widget.setStyleSheet(config.STYLES["goal_widget"])
         goal_layout = QHBoxLayout()
@@ -488,17 +488,6 @@ class MainWindow(QMainWindow):
         self.goal_field.setMinimumHeight(config.PROOF_ROW_HEIGHT)
         self.goal_field.textChanged.connect(lambda: self.convert_logical_symbols_generic(self.goal_field))
         goal_layout.addWidget(self.goal_field, 1)
-
-        self.goal_justification_field = FocusTrackingLineEdit(
-            focus_callback=self.on_justification_focus,
-            ctrl_enter_callback=self._on_ctrl_enter_line_edit,
-        )
-        self.goal_justification_field.setFixedWidth(config.JUSTIFICATION_FIELD_WIDTH)
-        self.goal_justification_field.setPlaceholderText("Rule")
-        self.goal_justification_field.setStyleSheet(config.STYLES["justification_field"])
-        self.goal_justification_field.setMinimumHeight(config.PROOF_ROW_HEIGHT)
-        self.goal_justification_field.textChanged.connect(lambda: self.convert_logical_symbols_generic(self.goal_justification_field))
-        goal_layout.addWidget(self.goal_justification_field)
 
         goal_symbol, goal_style = result_visual(PENDING_STATE)
         self.goal_result_label = ClickableResultLabel(goal_symbol)
@@ -964,10 +953,20 @@ class MainWindow(QMainWindow):
     def add_edit_field_at_focus(self):
         """Add a new edit field after the currently focused field"""
         idx = self.get_focused_edit_field_index()
+        anchor = None
         if idx is not None and idx < len(self.proof.lines):
-            self.add_edit_field_new(
-                insert_after_line=self.proof.lines[idx].line_number
-            )
+            anchor = self.proof.lines[idx]
+        elif self.last_focused_field in self.edit_fields:
+            lf_idx = self.edit_fields.index(self.last_focused_field)
+            if 0 <= lf_idx < len(self.proof.lines):
+                anchor = self.proof.lines[lf_idx]
+        elif self.proof.lines:
+            # Toolbar click may leave no inferred field focused; append after the
+            # current last line so scope follows the trailing context.
+            anchor = self.proof.lines[-1]
+
+        if anchor is not None:
+            self.add_edit_field_new(insert_after_line=anchor.line_number)
         else:
             self.add_edit_field_new()
 
@@ -1006,10 +1005,22 @@ class MainWindow(QMainWindow):
         """Add a new subproof after the currently focused field"""
         print("[Subproof/UI] Button pressed: New subproof (⊢)")
         idx = self.get_focused_edit_field_index()
+        anchor = None
         if idx is not None and idx < len(self.proof.lines):
-            self.add_subproof_new(insert_after_line=self.proof.lines[idx].line_number)
+            anchor = self.proof.lines[idx]
+        elif self.proof.lines:
+            # If focus is currently on a non-inferred widget (e.g. goal/palette),
+            # treat the last inferred line as anchor for the top-toolbar action.
+            anchor = self.proof.lines[-1]
+
+        if anchor is not None:
+            self.add_subproof_new(
+                insert_after_line=anchor.line_number,
+                parent_subproof=self._line_innermost_scope(anchor),
+            )
         else:
-            self.add_subproof_new()
+            # Empty proof: first subproof is top-level.
+            self.add_subproof_new(parent_subproof=None)
 
     def add_subproof_new(self, insert_after_line=None, parent_subproof="auto"):
         """Add a new subproof using the proof structure"""
@@ -1048,45 +1059,19 @@ class MainWindow(QMainWindow):
     def add_subproof_line_at_focus(self):
         """Add a new line in subproof after the currently focused field"""
         print("[Subproof/UI] Button pressed: Add line in subproof (+)")
-        idx = self.get_focused_edit_field_index()
-        if idx is not None and idx < len(self.proof.lines):
-            self.add_subproof_line_new(
-                insert_after_line=self.proof.lines[idx].line_number
-            )
-        else:
-            self.add_subproof_line_new()
+        anchor = self._toolbar_anchor_line()
+        if anchor is None:
+            return
+        self._insert_inferred_after_anchor(anchor, self._line_innermost_scope(anchor))
 
     def add_subproof_line_new(self, insert_after_line=None):
-        """Add a new line within the current subproof using the proof structure"""
-        print(
-            f"[Subproof/UI] add_subproof_line_new(insert_after_line={insert_after_line}, "
-            f"has_current_subproof={self.proof.current_subproof is not None})"
+        """Compatibility wrapper: insert after cited line in that line's innermost scope."""
+        anchor = self.get_line_by_number(insert_after_line) if insert_after_line else None
+        if anchor is None:
+            return None
+        return self._insert_inferred_after_anchor(
+            anchor, self._line_innermost_scope(anchor)
         )
-        if len(self.proof.lines) < self.max_fields and self.proof.current_subproof:
-            # Create the proof line (it will automatically be added to current subproof)
-            line = self.proof.add_line("", "", insert_after_line)
-            insert_pos = self.proof.lines.index(line)
-
-            # Create UI for the line
-            ui = self.create_ui_for_proof_line(
-                line, insert_position=insert_pos, defer_inferred_row_layout=True
-            )
-
-            # Update line numbers in UI
-            self.proof.renumber_lines()
-            self.update_all_ui_line_numbers()
-            self.refresh_inferred_section_layout()
-
-            # Update button visibility
-            if hasattr(self, 'add_field_button'):
-                self.update_subproof_buttons()
-
-            # Update tab order
-            self.update_tab_order()
-
-            self._focus_statement_field(ui.get("field"))
-            
-            return line
 
     def update_line_numbers_after_insertion(self, insert_position):
         """Update line numbers for fields after an insertion"""
@@ -1243,10 +1228,19 @@ class MainWindow(QMainWindow):
     def on_field_focus(self, field, event):
         """Track which field has focus"""
         self.last_focused_field = field
+        if hasattr(self, "add_field_button"):
+            self.update_subproof_buttons()
 
     def on_justification_focus(self, field, event):
         """Track which justification field has focus"""
         self.last_focused_justification = field
+        line = self._proof_line_for_ui_field(field)
+        if line is not None:
+            stmt = self._get_line_ui(line).get("field")
+            if stmt is not None:
+                self.last_focused_field = stmt
+        if hasattr(self, "add_field_button"):
+            self.update_subproof_buttons()
 
     def get_focused_field_index(self):
         """Get the index of the currently focused field, or None if no field is focused"""
@@ -1426,27 +1420,34 @@ class MainWindow(QMainWindow):
                     break
 
     def update_subproof_buttons(self):
-        """Top toolbar is scope-neutral; subproof scope is chosen from between-line controls."""
-        self.add_field_button.setVisible(True)
-        self.add_subproof_button.setVisible(True)
-        self.add_subproof_line_button.setVisible(False)
-        self.add_nested_subproof_button.setVisible(False)
-        self.finish_subproof_line_button.setVisible(False)
-        self.finish_subproof_new_button.setVisible(False)
+        """Show top-toolbar actions based on active inferred-line scope."""
+        anchor = self._toolbar_anchor_line()
+        scope = self._line_innermost_scope(anchor) if anchor is not None else None
+        if scope is None:
+            self.add_field_button.setVisible(True)
+            self.add_subproof_button.setVisible(True)
+            self.add_subproof_line_button.setVisible(False)
+            self.add_nested_subproof_button.setVisible(False)
+            self.finish_subproof_line_button.setVisible(False)
+            self.finish_subproof_new_button.setVisible(False)
+            return
+        # Subproof context: expose the four subproof-level actions.
+        self.add_field_button.setVisible(False)
+        self.add_subproof_button.setVisible(False)
+        self.add_subproof_line_button.setVisible(True)      # add within subproof
+        self.finish_subproof_line_button.setVisible(True)   # add at parent level
+        self.finish_subproof_new_button.setVisible(True)    # sibling subproof
+        self.add_nested_subproof_button.setVisible(True)    # nested subproof
 
     def finish_subproof_add_line(self):
-        """Finish current subproof and add a line at the upper level"""
+        """Add a line at the parent level of the active subproof."""
         print("[Subproof/UI] Button pressed: Finish subproof, add line (⊣+)")
-        if self.proof.current_subproof:
-            # End the current subproof
-            self.proof.end_current_subproof()
-            
-            # Update button visibility (only if buttons exist)
-            if hasattr(self, 'add_field_button'):
-                self.update_subproof_buttons()
-            
-            # Add a new line at the current level
-            self.add_edit_field_new()
+        anchor = self._toolbar_anchor_line()
+        if anchor is None:
+            return
+        scope = self._line_innermost_scope(anchor)
+        parent_scope = scope.parent_subproof if scope is not None else None
+        self._insert_inferred_after_anchor(anchor, parent_scope)
 
     def add_subproof_line(self, insert_after_index=None):
         """Add a new line at the current subproof level"""
@@ -1549,46 +1550,28 @@ class MainWindow(QMainWindow):
                 self.update_subproof_buttons()
 
     def add_nested_subproof(self):
-        """Add a new nested subproof within the current subproof"""
+        """Add a nested subproof under the active anchor line."""
         print("[Subproof/UI] Button pressed: New nested subproof (⊢)")
-        if len(self.proof.lines) < self.max_fields and self.proof.current_subproof:
-            # Create the nested subproof
-            line, subproof = self.proof.start_subproof("", "")
-            insert_pos = self.proof.lines.index(line)
-
-            # Create UI for the subproof start line
-            ui = self.create_ui_for_proof_line(
-                line, insert_position=insert_pos, defer_inferred_row_layout=True
-            )
-
-            self.proof.renumber_lines()
-            self.update_all_ui_line_numbers()
-            self.refresh_inferred_section_layout()
-
-            # Update button visibility (only if buttons exist)
-            if hasattr(self, 'add_field_button'):
-                self.update_subproof_buttons()
-
-            # Update tab order
-            self.update_tab_order()
-
-            self._focus_statement_field(ui.get("field"))
-
-            return line, subproof
+        anchor = self._toolbar_anchor_line()
+        if anchor is None:
+            return None
+        return self.add_subproof_new(
+            insert_after_line=anchor.line_number,
+            parent_subproof=self._line_innermost_scope(anchor),
+        )
 
     def finish_subproof_start_new(self):
-        """Finish current subproof and start a new subproof"""
+        """Start a sibling subproof one scope up from the active subproof."""
         print("[Subproof/UI] Button pressed: Finish subproof, start another (⊣⊢)")
-        if self.proof.current_subproof:
-            # End the current subproof
-            self.proof.end_current_subproof()
-            
-            # Update button visibility (only if buttons exist)
-            if hasattr(self, 'add_field_button'):
-                self.update_subproof_buttons()
-            
-            # Start a new subproof
-            self.add_subproof_new()
+        anchor = self._toolbar_anchor_line()
+        if anchor is None:
+            return
+        scope = self._line_innermost_scope(anchor)
+        parent_scope = scope.parent_subproof if scope is not None else None
+        self.add_subproof_new(
+            insert_after_line=anchor.line_number,
+            parent_subproof=parent_scope,
+        )
 
     def _safe_set_tab_order(self, w1, w2):
         """Link Tab: w1 → w2 when both are in the same window."""
@@ -1601,7 +1584,7 @@ class MainWindow(QMainWindow):
             self.setTabOrder(w1, w2)
 
     def update_tab_order(self):
-        """Tab order: premises (in order), then each statement → justification (if any) → next statement, then goal → goal rule → Check Proof."""
+        """Tab order: premises, then inferred statement/rule pairs, then goal, then Check Goal."""
         prev = None
 
         for pf in self.premise_fields:
@@ -1636,9 +1619,6 @@ class MainWindow(QMainWindow):
             elif self.premise_fields:
                 self._safe_set_tab_order(self.premise_fields[-1], self.goal_field)
             prev = self.goal_field
-            if hasattr(self, "goal_justification_field") and self.goal_justification_field is not None:
-                self._safe_set_tab_order(self.goal_field, self.goal_justification_field)
-                prev = self.goal_justification_field
 
         if hasattr(self, "check_proof_button") and self.check_proof_button is not None and prev is not None:
             self._safe_set_tab_order(prev, self.check_proof_button)
@@ -1652,10 +1632,6 @@ class MainWindow(QMainWindow):
         if hasattr(self, 'goal_field'):
             self.goal_field.clear()
         
-        # Clear the goal justification field
-        if hasattr(self, 'goal_justification_field'):
-            self.goal_justification_field.clear()
-
         # Clear the goal result label
         if hasattr(self, 'goal_result_label'):
             self.set_result_state(self.goal_result_label, PENDING_STATE)
@@ -1933,13 +1909,6 @@ class MainWindow(QMainWindow):
             jf = ui.get("justification_field")
             if jf and jf.text():
                 jf.setText(bump_line_numbers_in_justification_text(jf.text(), threshold))
-        if hasattr(self, "goal_justification_field") and self.goal_justification_field.text():
-            self.goal_justification_field.setText(
-                bump_line_numbers_in_justification_text(
-                    self.goal_justification_field.text(), threshold
-                )
-            )
-
     def _collect_subproof_line_numbers(self, subproof):
         """Global line numbers removed when deleting this subproof (header + contents)."""
         nums = set()
@@ -1973,13 +1942,6 @@ class MainWindow(QMainWindow):
             if jf is not None:
                 jf.setText(new_j)
 
-        if hasattr(self, "goal_justification_field") and self.goal_justification_field is not None:
-            gj = self.goal_justification_field.text() or ""
-            if gj.strip():
-                ng = shift(gj)
-                if ng != gj:
-                    self.goal_justification_field.setText(ng)
-
     def _line_innermost_scope(self, line):
         """Innermost scope containing `line` (or None for top level)."""
         if line is None:
@@ -1987,6 +1949,44 @@ class MainWindow(QMainWindow):
         if line.line_type == "subproof_start" and getattr(line, "subproof", None):
             return line.subproof
         return getattr(line, "parent_subproof", None)
+
+    def _toolbar_anchor_line(self):
+        """Best anchor line for top-toolbar actions (focused, last focused, or trailing line)."""
+        idx = self.get_focused_edit_field_index()
+        if idx is not None and idx < len(self.proof.lines):
+            return self.proof.lines[idx]
+        if self.last_focused_field in self.edit_fields:
+            lf_idx = self.edit_fields.index(self.last_focused_field)
+            if 0 <= lf_idx < len(self.proof.lines):
+                return self.proof.lines[lf_idx]
+        if self.proof.lines:
+            return self.proof.lines[-1]
+        return None
+
+    def _insert_inferred_after_anchor(self, anchor_line, target_scope):
+        """Insert inferred line after anchor, explicitly in target scope (None = top level)."""
+        if anchor_line is None or len(self.proof.lines) >= self.max_fields:
+            return None
+        self.sync_proof_with_ui()
+        threshold = anchor_line.line_number
+        self._bump_justifications_after_threshold(threshold)
+        self.sync_proof_with_ui()
+        line = self.proof.add_line(
+            "", "", insert_after=threshold, target_subproof=target_scope
+        )
+        insert_pos = self.proof.lines.index(line)
+        ui = self.create_ui_for_proof_line(
+            line, insert_position=insert_pos, defer_inferred_row_layout=True
+        )
+        self.proof.renumber_lines()
+        self.update_all_ui_line_numbers()
+        self.refresh_inferred_section_layout()
+        if hasattr(self, "add_field_button"):
+            self.update_subproof_buttons()
+        self.update_tab_order()
+        self.update_add_button_state()
+        self._focus_statement_field(ui.get("field"))
+        return line
 
     def _scope_of_next_line(self, after_index: int):
         """Scope of the line below a between-gap; determines insertion scope for that position."""
@@ -2001,10 +2001,13 @@ class MainWindow(QMainWindow):
         if after_index < 0 or after_index >= len(self.proof.lines) - 1:
             return
         self.sync_proof_with_ui()
-        threshold = self.proof.lines[after_index].line_number
+        anchor_above = self.proof.lines[after_index]
+        threshold = anchor_above.line_number
         self._bump_justifications_after_threshold(threshold)
         self.sync_proof_with_ui()
-        target_scope = self._scope_of_next_line(after_index)
+        # "+ after line above" must follow the scope of the line above this gap.
+        # Do not jump multiple levels just because the line below is at a different depth.
+        target_scope = self._line_innermost_scope(anchor_above)
         line = self.proof.add_line(
             "", "", insert_after=threshold, target_subproof=target_scope
         )
@@ -2035,16 +2038,17 @@ class MainWindow(QMainWindow):
         self.add_subproof_new(insert_after_line=threshold, parent_subproof=parent_scope)
 
     def finish_subproof_add_line_at_between(self, after_index: int):
-        """Insert a line in the subproof that contains the line above the gap."""
+        """Insert a line one scope level above the line above the gap."""
         if after_index < 0 or after_index >= len(self.proof.lines):
             return
         if len(self.proof.lines) >= self.max_fields:
             return
         self.sync_proof_with_ui()
         anchor = self.proof.lines[after_index]
-        target_scope = self._line_innermost_scope(anchor)
-        if target_scope is None:
+        anchor_scope = self._line_innermost_scope(anchor)
+        if anchor_scope is None:
             return
+        target_scope = anchor_scope.parent_subproof
         threshold = anchor.line_number
         self._bump_justifications_after_threshold(threshold)
         self.sync_proof_with_ui()
@@ -2294,9 +2298,7 @@ class MainWindow(QMainWindow):
 
     def _on_ctrl_enter_line_edit(self, field):
         """Ctrl+Enter: same as clicking the per-line status control (or goal status)."""
-        if getattr(self, "goal_field", None) is field or getattr(
-            self, "goal_justification_field", None
-        ) is field:
+        if getattr(self, "goal_field", None) is field:
             self.evaluate_goal_only()
             return
         self.sync_proof_with_ui()
@@ -2332,20 +2334,7 @@ class MainWindow(QMainWindow):
         self._apply_rule_field_feedback(line_ui.get("justification_field"), feedback)
 
     def evaluate_goal_only(self):
-        self.sync_proof_with_ui()
-        goal_input = self.goal_field.text().strip() if hasattr(self, "goal_field") else ""
-        goal_justification = (
-            self.goal_justification_field.text().strip()
-            if hasattr(self, "goal_justification_field")
-            else ""
-        )
-        feedback = self.validation_service.validate_goal(
-            self.proof, goal_input, goal_justification
-        )
-        if hasattr(self, "goal_result_label"):
-            self.set_result_state(self.goal_result_label, feedback.state)
-        if hasattr(self, "goal_justification_field"):
-            self._apply_rule_field_feedback(self.goal_justification_field, feedback)
+        self.check_proof()
 
     def check_proof(self):
         """Check the Fitch proof for validity using the new proof structure"""
@@ -2358,16 +2347,11 @@ class MainWindow(QMainWindow):
             if jf:
                 jf.setToolTip("")
                 jf.setStyleSheet(default_just_style)
-        if hasattr(self, 'goal_justification_field'):
-            self.goal_justification_field.setToolTip("")
-            self.goal_justification_field.setStyleSheet(default_just_style)
 
         goal_input = self.goal_field.text().strip() if hasattr(self, 'goal_field') else ''
-        goal_justification = self.goal_justification_field.text().strip() if hasattr(self, 'goal_justification_field') else ''
         validation_summary = self.validation_service.validate_proof(
             self.proof,
             goal_input,
-            goal_justification,
         )
         
         # Check each line in the proof structure
@@ -2386,10 +2370,6 @@ class MainWindow(QMainWindow):
         # Check the goal line
         if hasattr(self, 'goal_result_label'):
             self.set_result_state(self.goal_result_label, validation_summary.goal_result.state)
-        if hasattr(self, 'goal_justification_field'):
-            self._apply_rule_field_feedback(
-                self.goal_justification_field, validation_summary.goal_result
-            )
 
         premise_incomplete = any(
             not (p.statement or '').strip() for p in self.proof.premises
@@ -2453,10 +2433,6 @@ class MainWindow(QMainWindow):
                     field = justification_field
                     break
             
-            # If no justification field has focus, check goal justification field
-            if field is None and hasattr(self, 'goal_justification_field') and self.goal_justification_field.hasFocus():
-                field = self.goal_justification_field
-        
         # If still no field found, don't insert anything (rules should only go in justification fields)
         if field is not None:
             self.insert_text(rule, field)
@@ -2513,10 +2489,6 @@ class MainWindow(QMainWindow):
                         field = edit_field
                         break
             
-            # If still no field has focus, check if goal justification field has focus
-            if field is None and hasattr(self, 'goal_justification_field') and self.goal_justification_field.hasFocus():
-                field = self.goal_justification_field
-
             # Palette clicks steal focus; use last statement field if it is still a valid target
             if field is None and self.last_focused_field is not None:
                 lf = self.last_focused_field
@@ -2565,12 +2537,6 @@ class MainWindow(QMainWindow):
                     "statement": (
                         self.goal_field.text().strip()
                         if hasattr(self, "goal_field") and self.goal_field is not None
-                        else ""
-                    ),
-                    "justification": (
-                        self.goal_justification_field.text().strip()
-                        if hasattr(self, "goal_justification_field")
-                        and self.goal_justification_field is not None
                         else ""
                     ),
                 }
@@ -2642,8 +2608,6 @@ class MainWindow(QMainWindow):
                 if isinstance(g, dict):
                     if hasattr(self, "goal_field") and self.goal_field is not None:
                         self.goal_field.setText(g.get("statement", "") or "")
-                    if hasattr(self, "goal_justification_field") and self.goal_justification_field is not None:
-                        self.goal_justification_field.setText(g.get("justification", "") or "")
                 self._reset_check_proof_button_style()
             except Exception:
                 pass

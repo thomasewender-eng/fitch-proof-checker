@@ -546,7 +546,19 @@ class ProofValidator:
         return s
 
     def _statements_equivalent(self, a: str, b: str) -> bool:
-        return self._strip_outer_grouping(a) == self._strip_outer_grouping(b)
+        sa = self._strip_outer_grouping((a or "").strip())
+        sb = self._strip_outer_grouping((b or "").strip())
+
+        # Prefer structural equality when both sides parse as formulas.
+        try:
+            pa = self._predicate_parser.parse(sa)
+            pb = self._predicate_parser.parse(sb)
+            return self._parsed_expressions_equal(pa, pb)
+        except Exception:
+            # Fallback for non-parseable fragments: ignore spacing differences.
+            na = re.sub(r"\s+", "", sa)
+            nb = re.sub(r"\s+", "", sb)
+            return na == nb
 
     def _split_top_level_binary(self, statement, operators):
         depth = 0
@@ -1533,6 +1545,21 @@ class ProofValidator:
 
         actual_start1, actual_end1 = self._subproof_bounds(sp1)
         actual_start2, actual_end2 = self._subproof_bounds(sp2)
+        print(
+            "[BicondDbg] validate_biconditional_introduction:",
+            {
+                "conclusion_line": conclusion_line_number,
+                "conclusion_statement": inferred_line.statement,
+                "left": left,
+                "right": right,
+                "first_range": (start1, end1),
+                "first_actual": (actual_start1, actual_end1),
+                "second_range": (start2, end2),
+                "second_actual": (actual_start2, actual_end2),
+                "sp1_start_stmt": (sp1.start_line.statement if sp1 and sp1.start_line else None),
+                "sp2_start_stmt": (sp2.start_line.statement if sp2 and sp2.start_line else None),
+            },
+        )
         if actual_start1 != start1 or actual_end1 != end1:
             return (
                 False,
@@ -1546,17 +1573,31 @@ class ProofValidator:
                 f"{actual_start2}-{actual_end2}",
             )
 
-        forward = self._subproof_supports_implication(sp1, left, right) and self._subproof_supports_implication(
-            sp2, right, left
+        forward = self._subproof_supports_implication(
+            sp1, left, right, cutoff_line_number=conclusion_line_number
+        ) and self._subproof_supports_implication(
+            sp2, right, left, cutoff_line_number=conclusion_line_number
         )
-        backward = self._subproof_supports_implication(sp1, right, left) and self._subproof_supports_implication(
-            sp2, left, right
+        backward = self._subproof_supports_implication(
+            sp1, right, left, cutoff_line_number=conclusion_line_number
+        ) and self._subproof_supports_implication(
+            sp2, left, right, cutoff_line_number=conclusion_line_number
+        )
+        print(
+            "[BicondDbg] direction results:",
+            {
+                "forward": forward,
+                "backward": backward,
+                "forward_requires": ((left, right), (right, left)),
+                "backward_requires": ((right, left), (left, right)),
+            },
         )
         if not (forward or backward):
             return (
                 False,
                 f"↔I needs one cited subproof for '{left}→{right}' and the other for "
-                f"'{right}→{left}' (assumption line matches antecedent; consequent must appear in subproof)",
+                f"'{right}→{left}' (assumption line matches antecedent; consequent must appear in the "
+                f"cited subproof or at its parent scope before this line)",
             )
         return True, "↔I rule correctly applied"
 
@@ -1586,6 +1627,36 @@ class ProofValidator:
             return False, "Subproof has no assumption line"
 
         antecedent, consequent = self._split_top_level_implication(inferred_line.statement)
+        if antecedent is None or consequent is None:
+            return False, "Invalid implication format"
+        if not self._statements_equivalent(subproof.start_line.statement, antecedent):
+            return False, f"Subproof doesn't start with antecedent '{antecedent}'"
+        if not self._subproof_contains_statement(subproof, consequent):
+            return (
+                False,
+                f"Subproof must contain the consequent '{consequent}' "
+                "(anywhere under the assumption)",
+            )
+        return True, "→I rule correctly applied"
+
+    def validate_implication_introduction_for_goal(self, goal_statement: str):
+        """Validate →I when the conclusion is the goal row (no inferred line below it)."""
+        gs = (goal_statement or "").strip()
+        if not gs or not self._statement_contains_implication_arrow(gs):
+            return False, "Goal sentence is not an implication"
+
+        all_lines = self.get_all_lines()
+        if not all_lines:
+            return False, "No subproof found before the goal"
+
+        previous_line = all_lines[-1]
+        subproof = self.get_subproof_for_line(previous_line.line_number)
+        if not subproof:
+            return False, "No subproof found ending at previous line"
+        if not subproof.start_line:
+            return False, "Subproof has no assumption line"
+
+        antecedent, consequent = self._split_top_level_implication(gs)
         if antecedent is None or consequent is None:
             return False, "Invalid implication format"
         if not self._statements_equivalent(subproof.start_line.statement, antecedent):
@@ -1867,13 +1938,104 @@ class ProofValidator:
         return False
 
     def _subproof_supports_implication(
-        self, subproof, antecedent: str, consequent: str
+        self,
+        subproof,
+        antecedent: str,
+        consequent: str,
+        *,
+        cutoff_line_number: int | None = None,
     ) -> bool:
         if not subproof or not subproof.start_line:
+            print(
+                "[BicondDbg] _subproof_supports_implication: missing subproof/start",
+                {"antecedent": antecedent, "consequent": consequent},
+            )
             return False
+        print(
+            "[BicondDbg] _subproof_supports_implication: begin",
+            {
+                "subproof_start_line": subproof.start_line.line_number,
+                "subproof_start_stmt": subproof.start_line.statement,
+                "antecedent": antecedent,
+                "consequent": consequent,
+                "cutoff": cutoff_line_number,
+            },
+        )
         if not self._statements_equivalent(subproof.start_line.statement, antecedent):
+            print(
+                "[BicondDbg] _subproof_supports_implication: antecedent mismatch",
+                {
+                    "start_stmt": subproof.start_line.statement,
+                    "antecedent": antecedent,
+                },
+            )
             return False
-        return self._subproof_contains_statement(subproof, consequent)
+        if self._subproof_contains_statement(subproof, consequent):
+            print(
+                "[BicondDbg] _subproof_supports_implication: consequent found in subproof",
+                {"consequent": consequent},
+            )
+            return True
+
+        # Also accept patterns where the cited subproof is closed and the
+        # implication consequent is written later at the parent scope.
+        _, end_ln = self._subproof_bounds(subproof)
+        if end_ln is None:
+            print("[BicondDbg] _subproof_supports_implication: no subproof end")
+            return False
+        all_lines = self.get_all_lines()
+        for i, line in enumerate(all_lines):
+            if line.line_number != end_ln:
+                continue
+            expected_parent = subproof.parent_subproof
+            print(
+                "[BicondDbg] _subproof_supports_implication: scanning parent-scope lines",
+                {
+                    "end_line": end_ln,
+                    "expected_parent_start": (
+                        expected_parent.start_line.line_number
+                        if expected_parent and expected_parent.start_line
+                        else None
+                    ),
+                    "cutoff": cutoff_line_number,
+                },
+            )
+            for j in range(i + 1, len(all_lines)):
+                candidate = all_lines[j]
+                if (
+                    cutoff_line_number is not None
+                    and candidate.line_number >= cutoff_line_number
+                ):
+                    print(
+                        "[BicondDbg] _subproof_supports_implication: hit cutoff",
+                        {"candidate_line": candidate.line_number},
+                    )
+                    break
+                if not self._statements_equivalent(candidate.statement, consequent):
+                    continue
+                actual_parent = self._innermost_subproof_housing_line(candidate)
+                print(
+                    "[BicondDbg] _subproof_supports_implication: consequent candidate",
+                    {
+                        "candidate_line": candidate.line_number,
+                        "candidate_stmt": candidate.statement,
+                        "actual_parent_start": (
+                            actual_parent.start_line.line_number
+                            if actual_parent and actual_parent.start_line
+                            else None
+                        ),
+                        "parent_match": actual_parent is expected_parent,
+                    },
+                )
+                if actual_parent is expected_parent:
+                    return True
+            print("[BicondDbg] _subproof_supports_implication: no matching consequent at parent scope")
+            return False
+        print(
+            "[BicondDbg] _subproof_supports_implication: end line not found in all_lines",
+            {"end_line": end_ln},
+        )
+        return False
 
     def _validate_disjunction_elimination_core(
         self, conclusion_statement: str, disjunction_line, subproof_ranges, conclusion_line_number=None
@@ -2196,10 +2358,7 @@ class ProofValidator:
         if not rule:
             return False, f"Unrecognized rule: '{goal_justification}'"
         if rule in ["→I", "->I"]:
-            return (
-                False,
-                "→I is not used on the last row; close the subproof on an inferred line instead.",
-            )
+            return self.validate_implication_introduction_for_goal(goal_statement)
         if rule in ["↔I", "<->I"]:
             return (
                 False,

@@ -45,30 +45,54 @@ class ProofValidationService:
         return ValidationFeedback(INVALID_STATE, message)
 
     def validate_goal(
-        self, proof: Proof, goal_statement: str, goal_justification: str
+        self,
+        proof: Proof,
+        goal_statement: str,
+        line_results: Dict[int, ValidationFeedback] | None = None,
     ) -> ValidationFeedback:
         if not goal_statement.strip():
             return ValidationFeedback(ERROR_STATE, "Enter a goal sentence.")
 
-        if not goal_justification.strip():
-            return ValidationFeedback(ERROR_STATE, "Enter a rule for the goal.")
-
-        is_valid, message = proof.validate_goal_derivation(
-            goal_statement, goal_justification
+        results = line_results or {
+            line.line_number: self.validate_line(proof, line) for line in proof.lines
+        }
+        invalid_line_numbers = sorted(
+            ln
+            for ln, feedback in results.items()
+            if feedback.state in (ERROR_STATE, INVALID_STATE)
         )
-        if is_valid:
-            return ValidationFeedback(VALID_STATE, message)
-        return ValidationFeedback(INVALID_STATE, message)
+        if invalid_line_numbers:
+            first = invalid_line_numbers[0]
+            return ValidationFeedback(
+                INVALID_STATE,
+                f"Fix invalid inferred rules first (starting at line {first}).",
+            )
+
+        for line in proof.lines:
+            if line.line_type != "inferred":
+                continue
+            if getattr(line, "parent_subproof", None) is not None:
+                continue
+            is_goal_line, _ = proof.validate_reiteration_for_goal(
+                goal_statement, line.line_number
+            )
+            if is_goal_line:
+                return ValidationFeedback(
+                    VALID_STATE, f"Goal reached at top proof level (line {line.line_number})."
+                )
+        return ValidationFeedback(
+            INVALID_STATE,
+            "Goal not reached on the top proof level of inferred sentences.",
+        )
 
     def validate_proof(
         self,
         proof: Proof,
         goal_statement: str = "",
-        goal_justification: str = "",
     ) -> ProofValidationSummary:
         line_results = {
             line.line_number: self.validate_line(proof, line)
             for line in proof.lines
         }
-        goal_result = self.validate_goal(proof, goal_statement, goal_justification)
+        goal_result = self.validate_goal(proof, goal_statement, line_results)
         return ProofValidationSummary(line_results=line_results, goal_result=goal_result)

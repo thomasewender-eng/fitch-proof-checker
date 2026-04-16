@@ -1,0 +1,145 @@
+{
+  "format_version": 2,
+  "premises": [],
+  "lines": [
+    {
+      "line_number": 1,
+      "statement": "P→Q",
+      "justification": "",
+      "line_type": "subproof_start",
+      "parent_subproof_start_line": null,
+      "subproof": {
+        "depth": 0,
+        "parent_subproof": null
+      }
+    },
+    {
+      "line_number": 2,
+      "statement": "¬Q",
+      "justification": "",
+      "line_type": "subproof_start",
+      "parent_subproof_start_line": 1,
+      "subproof": {
+        "depth": 1,
+        "parent_subproof": 1
+      }
+    },
+    {
+      "line_number": 3,
+      "statement": "P",
+      "justification": "",
+      "line_type": "subproof_start",
+      "parent_subproof_start_line": 2,
+      "subproof": {
+        "depth": 2,
+        "parent_subproof": 2
+      }
+    },
+    {
+      "line_number": 4,
+      "statement": "Q",
+      "justification": "→E1,3",
+      "line_type": "inferred",
+      "parent_subproof_start_line": 3
+    },
+    {
+      "line_number": 5,
+      "statement": "⊥",
+      "justification": "⊥I2,4",
+      "line_type": "inferred",
+      "parent_subproof_start_line": 3
+    },
+    {
+      "line_number": 6,
+      "statement": "¬P",
+      "justification": "¬I3-5",
+      "line_type": "inferred",
+      "parent_subproof_start_line": 2
+    },
+    {
+      "line_number": 7,
+      "statement": "¬Q→¬P",
+      "justification": "→I2-6",
+      "line_type": "inferred",
+      "parent_subproof_start_line": 1
+    },
+    {
+      "line_number": 8,
+      "statement": "¬Q→¬P",
+      "justification": "",
+      "line_type": "subproof_start",
+      "parent_subproof_start_line": null,
+      "subproof": {
+        "depth": 0,
+        "parent_subproof": null
+      }
+    },
+    {
+      "line_number": 9,
+      "statement": "P",
+      "justification": "",
+      "line_type": "subproof_start",
+      "parent_subproof_start_line": 8,
+      "subproof": {
+        "depth": 1,
+        "parent_subproof": 8
+      }
+    },
+    {
+      "line_number": 10,
+      "statement": "¬Q",
+      "justification": "",
+      "line_type": "subproof_start",
+      "parent_subproof_start_line": 9,
+      "subproof": {
+        "depth": 2,
+        "parent_subproof": 9
+      }
+    },
+    {
+      "line_number": 11,
+      "statement": "¬P",
+      "justification": "→E8,10",
+      "line_type": "inferred",
+      "parent_subproof_start_line": 10
+    },
+    {
+      "line_number": 12,
+      "statement": "⊥",
+      "justification": "⊥I9,11",
+      "line_type": "inferred",
+      "parent_subproof_start_line": 10
+    },
+    {
+      "line_number": 13,
+      "statement": "¬¬Q",
+      "justification": "¬I10-12",
+      "line_type": "inferred",
+      "parent_subproof_start_line": 9
+    },
+    {
+      "line_number": 14,
+      "statement": "Q",
+      "justification": "¬E13",
+      "line_type": "inferred",
+      "parent_subproof_start_line": 9
+    },
+    {
+      "line_number": 15,
+      "statement": "P→Q",
+      "justification": "→I9-14",
+      "line_type": "inferred",
+      "parent_subproof_start_line": 8
+    },
+    {
+      "line_number": 16,
+      "statement": "(P → Q) ↔ (¬Q → ¬P)",
+      "justification": "↔I1-7, 8-15",
+      "line_type": "inferred",
+      "parent_subproof_start_line": null
+    }
+  ],
+  "goal": {
+    "statement": "(P → Q) ↔ (¬Q → ¬P)"
+  }
+}
