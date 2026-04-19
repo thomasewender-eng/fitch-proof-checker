@@ -672,6 +672,21 @@ class Proof:
             s = stripped
         return None, None
 
+    def _flatten_top_level_conjuncts(self, statement: str):
+        """All conjuncts of a top-level ∧-chain (any associativity), as strings."""
+        s = (statement or "").strip()
+        root_left, root_right = self._split_top_level_conjunction(s)
+        if root_left is None or root_right is None:
+            return None
+
+        def maximal_conjuncts(sub: str):
+            left, right = self._split_top_level_conjunction(sub)
+            if left is None or right is None:
+                return [sub.strip()]
+            return maximal_conjuncts(left) + maximal_conjuncts(right)
+
+        return maximal_conjuncts(root_left) + maximal_conjuncts(root_right)
+
     def _split_top_level_disjunction(self, statement):
         """Split on ∨ or | at the outermost level; peel redundant outer grouping first."""
         disj_ops = {"∨", "|"}
@@ -999,21 +1014,18 @@ class Proof:
         if not self._line_is_available_here(premise_line, conclusion_line):
             return False, "Referenced line is not available here (subproof scope)"
 
-        left_conjunct, right_conjunct = self._split_top_level_conjunction(
-            premise_line.statement
-        )
-        if left_conjunct is None or right_conjunct is None:
+        conjuncts = self._flatten_top_level_conjuncts(premise_line.statement)
+        if conjuncts is None:
             return False, "Referenced line is not a conjunction"
 
         conclusion_statement = conclusion_line.statement.strip()
-        if self._statements_equivalent(
-            conclusion_statement, left_conjunct
-        ) or self._statements_equivalent(conclusion_statement, right_conjunct):
-            return True, "∧E rule correctly applied"
+        for part in conjuncts:
+            if self._statements_equivalent(conclusion_statement, part):
+                return True, "∧E rule correctly applied"
 
+        shown = ", ".join(f"'{p}'" for p in conjuncts)
         return False, (
-            f"Conclusion '{conclusion_statement}' is not one of the conjuncts "
-            f"'{left_conjunct}' or '{right_conjunct}'"
+            f"Conclusion '{conclusion_statement}' is not one of the conjuncts {shown}"
         )
 
     def validate_disjunction_introduction(self, conclusion_line_number, premise_line_number):
@@ -1410,21 +1422,18 @@ class Proof:
         if not self._line_is_available_on_goal(premise_line):
             return False, "Referenced line is not available on the goal row (subproof scope)"
 
-        left_conjunct, right_conjunct = self._split_top_level_conjunction(
-            premise_line.statement
-        )
-        if left_conjunct is None or right_conjunct is None:
+        conjuncts = self._flatten_top_level_conjuncts(premise_line.statement)
+        if conjuncts is None:
             return False, "Referenced line is not a conjunction"
 
         g = goal_statement.strip()
-        if self._statements_equivalent(g, left_conjunct) or self._statements_equivalent(
-            g, right_conjunct
-        ):
-            return True, "∧E rule correctly applied"
+        for part in conjuncts:
+            if self._statements_equivalent(g, part):
+                return True, "∧E rule correctly applied"
 
+        shown = ", ".join(f"'{p}'" for p in conjuncts)
         return False, (
-            f"Goal '{g}' is not one of the conjuncts "
-            f"'{left_conjunct}' or '{right_conjunct}'"
+            f"Goal '{g}' is not one of the conjuncts {shown}"
         )
 
     def validate_conjunction_introduction_for_goal(self, goal_statement, premise1_line_number, premise2_line_number):

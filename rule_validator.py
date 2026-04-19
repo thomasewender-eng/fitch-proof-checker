@@ -67,18 +67,14 @@ class RuleValidator:
             # Parse the conclusion
             parsed_conclusion = self.parser.parse(conclusion)
             
-            # Check if the conclusion is one of the conjuncts
             if len(parsed_conjunction) < 3:
                 return False, f"Invalid conjunction structure: {conjunction_statement}"
-            left_conjunct = parsed_conjunction[1]
-            right_conjunct = parsed_conjunction[2]
-            
-            if self._expressions_equal(parsed_conclusion, left_conjunct):
-                return True, "Valid &E application (left conjunct)"
-            elif self._expressions_equal(parsed_conclusion, right_conjunct):
-                return True, "Valid &E application (right conjunct)"
-            else:
-                return False, f"Conclusion is not a conjunct of {conjunction_statement}"
+            flat_conjuncts = self._parsed_flat_conjuncts(parsed_conjunction)
+
+            for part in flat_conjuncts:
+                if self._expressions_equal(parsed_conclusion, part):
+                    return True, "Valid &E application"
+            return False, f"Conclusion is not a conjunct of {conjunction_statement}"
                 
         except Exception as e:
             return False, f"Error parsing statements: {str(e)}"
@@ -197,6 +193,18 @@ class RuleValidator:
         return (isinstance(parsed_expression, list) and 
                 len(parsed_expression) == 3 and 
                 parsed_expression[0] in ['&', '∧'])
+
+    def _parsed_flat_conjuncts(self, parsed_expression):
+        """Operands of a (possibly nested) ∧-tree, left-to-right; None if not a conjunction."""
+        if not self._is_conjunction(parsed_expression):
+            return None
+
+        def fragments(expr):
+            if self._is_conjunction(expr):
+                return fragments(expr[1]) + fragments(expr[2])
+            return [expr]
+
+        return fragments(parsed_expression[1]) + fragments(parsed_expression[2])
     
     def _is_disjunction(self, parsed_expression) -> bool:
         """Check if a parsed expression is a disjunction (A|B or A∨B)."""

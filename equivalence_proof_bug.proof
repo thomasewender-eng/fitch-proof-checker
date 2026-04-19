@@ -59,7 +59,7 @@
     {
       "line_number": 7,
       "statement": "¬Q→¬P",
-      "justification": "→I2-6",
+      "justification": "→I1-6",
       "line_type": "inferred",
       "parent_subproof_start_line": 1
     },
@@ -68,10 +68,10 @@
       "statement": "¬Q→¬P",
       "justification": "",
       "line_type": "subproof_start",
-      "parent_subproof_start_line": null,
+      "parent_subproof_start_line": 1,
       "subproof": {
-        "depth": 0,
-        "parent_subproof": null
+        "depth": 1,
+        "parent_subproof": 1
       }
     },
     {
@@ -81,7 +81,7 @@
       "line_type": "subproof_start",
       "parent_subproof_start_line": 8,
       "subproof": {
-        "depth": 1,
+        "depth": 2,
         "parent_subproof": 8
       }
     },
@@ -91,8 +91,9 @@
       "justification": "",
       "line_type": "subproof_start",
       "parent_subproof_start_line": 9,
+      "fresh_constant": "c",
       "subproof": {
-        "depth": 2,
+        "depth": 3,
         "parent_subproof": 9
       }
     },
@@ -133,13 +134,13 @@
     },
     {
       "line_number": 16,
-      "statement": "(P → Q) ↔ (¬Q → ¬P)",
-      "justification": "↔I1-7, 8-15",
+      "statement": "(¬Q→¬P)↔(P→Q)",
+      "justification": "↔I1-7,8-15",
       "line_type": "inferred",
-      "parent_subproof_start_line": null
+      "parent_subproof_start_line": 1
     }
   ],
   "goal": {
-    "statement": "(P → Q) ↔ (¬Q → ¬P)"
+    "statement": ""
   }
 }

@@ -637,6 +637,25 @@ class ProofValidator:
             s = stripped
         return None, None
 
+    def _flatten_top_level_conjuncts(self, statement: str):
+        """All conjuncts of a top-level ∧-chain (any associativity), as strings.
+
+        ``A ∧ B ∧ C`` yields ``a``, ``b``, ``c`` up to whitespace. Returns ``None``
+        if ``statement`` has no conjunction at the outermost level.
+        """
+        s = (statement or "").strip()
+        root_left, root_right = self._split_top_level_conjunction(s)
+        if root_left is None or root_right is None:
+            return None
+
+        def maximal_conjuncts(sub: str):
+            left, right = self._split_top_level_conjunction(sub)
+            if left is None or right is None:
+                return [sub.strip()]
+            return maximal_conjuncts(left) + maximal_conjuncts(right)
+
+        return maximal_conjuncts(root_left) + maximal_conjuncts(root_right)
+
     def _split_top_level_disjunction(self, statement):
         disj_ops = {"∨", "|"}
         s = (statement or "").strip()
@@ -1032,19 +1051,18 @@ class ProofValidator:
         )
 
     def _check_conjunction_elimination(self, inferred_stmt: str, premise_stmt: str):
-        """∧E: inferred formula is one conjunct of the cited conjunction."""
-        left_conjunct, right_conjunct = self._split_top_level_conjunction(premise_stmt)
-        if left_conjunct is None or right_conjunct is None:
+        """∧E: inferred formula is one conjunct of the cited conjunction (∧-chain)."""
+        conjuncts = self._flatten_top_level_conjuncts(premise_stmt)
+        if conjuncts is None:
             return False, "Cited line is not a conjunction"
         c = (inferred_stmt or "").strip()
-        if self._statements_equivalent(c, left_conjunct) or self._statements_equivalent(
-            c, right_conjunct
-        ):
-            return True, "∧E rule correctly applied"
+        for part in conjuncts:
+            if self._statements_equivalent(c, part):
+                return True, "∧E rule correctly applied"
+        shown = ", ".join(f"'{p}'" for p in conjuncts)
         return (
             False,
-            f"Inferred sentence '{c}' is not one of the conjuncts "
-            f"'{left_conjunct}' or '{right_conjunct}'",
+            f"Inferred sentence '{c}' is not one of the conjuncts {shown}",
         )
 
     def _check_disjunction_introduction(self, inferred_stmt: str, premise_stmt: str):
