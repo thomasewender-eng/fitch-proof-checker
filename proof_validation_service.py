@@ -28,11 +28,11 @@ class ProofValidationService:
     """Translate proof validation outcomes into UI-friendly states."""
 
     def validate_line(self, proof: Proof, line: ProofLine) -> ValidationFeedback:
-        if not line.statement:
-            return ValidationFeedback(ERROR_STATE, "Missing statement")
-
         if line.line_type == "subproof_start":
             return ValidationFeedback(VALID_STATE, "Assumption line")
+
+        if not line.statement:
+            return ValidationFeedback(ERROR_STATE, "Missing statement")
 
         if not line.justification:
             return ValidationFeedback(ERROR_STATE, "Missing justification")

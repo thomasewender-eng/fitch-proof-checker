@@ -2369,7 +2369,9 @@ class MainWindow(QMainWindow):
         
         # Check the goal line
         if hasattr(self, 'goal_result_label'):
-            self.set_result_state(self.goal_result_label, validation_summary.goal_result.state)
+            gr = validation_summary.goal_result
+            self.set_result_state(self.goal_result_label, gr.state)
+            self.goal_result_label.setToolTip(gr.message or "")
 
         premise_incomplete = any(
             not (p.statement or '').strip() for p in self.proof.premises
