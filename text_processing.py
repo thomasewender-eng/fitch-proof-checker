@@ -16,8 +16,58 @@ Date: [Current Date]
 Version: 1.0
 """
 
-from typing import Tuple, Optional, List
+import re
+from typing import Tuple, Optional, List, Pattern
 from PyQt5.QtWidgets import QLineEdit
+
+
+def apply_pattern_replacement_with_cursor(
+    text: str, cursor_pos: int, old_pat: str, new_pat: str
+) -> Tuple[str, int]:
+    """Replace every occurrence of old_pat with new_pat; keep cursor after the edit point."""
+    if old_pat not in text:
+        return text, cursor_pos
+    parts: List[str] = []
+    new_cursor = cursor_pos
+    i = 0
+    old_len = len(old_pat)
+    new_len = len(new_pat)
+    while i < len(text):
+        if text.startswith(old_pat, i):
+            if i < cursor_pos:
+                if i + old_len <= cursor_pos:
+                    new_cursor -= old_len - new_len
+                else:
+                    new_cursor = sum(len(p) for p in parts) + new_len
+            parts.append(new_pat)
+            i += old_len
+        else:
+            parts.append(text[i])
+            i += 1
+    return "".join(parts), new_cursor
+
+
+def apply_regex_replacement_with_cursor(
+    text: str, cursor_pos: int, pattern: Pattern[str], new_pat: str
+) -> Tuple[str, int]:
+    """Replace regex matches with new_pat (same length as match for cursor math)."""
+    if not pattern.search(text):
+        return text, cursor_pos
+    parts: List[str] = []
+    new_cursor = cursor_pos
+    pos = 0
+    for match in pattern.finditer(text):
+        start, end = match.start(), match.end()
+        parts.append(text[pos:start])
+        if pos < cursor_pos:
+            if end <= cursor_pos:
+                new_cursor -= (end - start) - len(new_pat)
+            elif start < cursor_pos < end:
+                new_cursor = sum(len(p) for p in parts) + len(new_pat)
+        parts.append(new_pat)
+        pos = end
+    parts.append(text[pos:])
+    return "".join(parts), new_cursor
 
 
 class TextProcessor:
@@ -42,6 +92,17 @@ class TextProcessor:
     def __init__(self):
         self.conversion_enabled = True
     
+    # Order matters: longer patterns before shorter prefixes (e.g. <-> before ->).
+    _CONVERSION_PATTERNS: Tuple[Tuple[str, str], ...] = (
+        ("<->", "↔"),
+        ("->", "→"),
+        ("|", "∨"),
+        ("&", "∧"),
+        ("!", "¬"),
+        ("@", "∀"),
+        ("€", "∃"),
+    )
+
     def convert_logical_symbols(self, text: str) -> str:
         """
         Convert ASCII logical symbols to Unicode symbols
@@ -52,21 +113,22 @@ class TextProcessor:
         Returns:
             str: Text with Unicode logical symbols
         """
+        converted, _ = self.convert_logical_symbols_with_cursor(text, len(text))
+        return converted
+
+    def convert_logical_symbols_with_cursor(
+        self, text: str, cursor_pos: int
+    ) -> Tuple[str, int]:
+        """Convert symbols and return the cursor position after the same logical edit point."""
         if not self.conversion_enabled:
-            return text
-        
+            return text, cursor_pos
         result = text
-        
-        # Handle multi-character symbols first
-        result = result.replace('<->', '↔')
-        result = result.replace('->', '→')
-        
-        # Handle single-character symbols
-        for ascii_sym, unicode_sym in self.SYMBOL_MAPPINGS.items():
-            if len(ascii_sym) == 1:
-                result = result.replace(ascii_sym, unicode_sym)
-        
-        return result
+        pos = max(0, min(cursor_pos, len(text)))
+        for old_pat, new_pat in self._CONVERSION_PATTERNS:
+            result, pos = apply_pattern_replacement_with_cursor(
+                result, pos, old_pat, new_pat
+            )
+        return result, pos
     
     def convert_to_ascii(self, text: str) -> str:
         """
@@ -239,11 +301,15 @@ text_processor = TextProcessor()
 def convert_logical_symbols_generic(field: QLineEdit) -> None:
     """Convert logical symbols in a QLineEdit field"""
     text = field.text()
-    converted_text = text_processor.convert_logical_symbols(text)
+    cursor_pos = field.cursorPosition()
+    converted_text, new_cursor = text_processor.convert_logical_symbols_with_cursor(
+        text, cursor_pos
+    )
     if converted_text != text:
         # Temporarily disconnect to prevent recursion
         field.textChanged.disconnect()
         field.setText(converted_text)
+        field.setCursorPosition(new_cursor)
         # Reconnect (this would need to be handled by the caller)
 
 

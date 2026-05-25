@@ -27,6 +27,10 @@ from predicate_registry import predicate_registry
 from proof_model import Proof
 from proof_validation_service import ProofValidationService
 from ui_components import ClickableResultLabel, FocusTrackingLineEdit
+from text_processing import (
+    apply_regex_replacement_with_cursor,
+    text_processor,
+)
 from ui_styles import (
     line_label_style,
     result_visual,
@@ -1274,21 +1278,25 @@ class MainWindow(QMainWindow):
             or "€" in text
             or self._CONTRADICTION_X_RE.search(text)
         ):
-            # Temporarily disconnect the signal to prevent recursion
-            edit_field.textChanged.disconnect()
-            converted_text = (
-                text.replace("<->", "↔")
-                .replace("->", "→")
-                .replace("|", "∨")
-                .replace("&", "∧")
-                .replace("!", "¬")
-                .replace("@", "∀")
-                .replace("€", "∃")
+            cursor_pos = edit_field.cursorPosition()
+            converted_text, new_cursor = text_processor.convert_logical_symbols_with_cursor(
+                text, cursor_pos
             )
-            converted_text = self._CONTRADICTION_X_RE.sub("⊥", converted_text)
-            edit_field.setText(converted_text)
-            # Reconnect the signal
-            edit_field.textChanged.connect(lambda: self.convert_logical_symbols_generic(edit_field))
+            converted_text, new_cursor = apply_regex_replacement_with_cursor(
+                converted_text,
+                new_cursor,
+                self._CONTRADICTION_X_RE,
+                "⊥",
+            )
+            if converted_text != text:
+                # Temporarily disconnect the signal to prevent recursion
+                edit_field.textChanged.disconnect()
+                edit_field.setText(converted_text)
+                edit_field.setCursorPosition(new_cursor)
+                # Reconnect the signal
+                edit_field.textChanged.connect(
+                    lambda: self.convert_logical_symbols_generic(edit_field)
+                )
 
     def clear_edit_field_content(self, edit_field, result_label):
         """Clear the content of a specific edit field and reset its result label"""
