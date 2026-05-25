@@ -11,7 +11,7 @@ Date: 2026-03-28
 
 # Application Configuration
 APP_NAME = "Fitch Proof Checker"
-APP_VERSION = "0.81"
+APP_VERSION = "0.82"
 APP_AUTHOR = "Thomas Ewender"
 APP_DESCRIPTION = "A PyQt5-based application for checking Fitch-style natural deduction proofs"
 
@@ -25,6 +25,8 @@ WINDOW_Y = 100
 MAX_FIELDS = 30
 DEFAULT_FONT_FAMILY = "Inter"
 DEFAULT_FONT_SIZE = 9
+# Font size for proof rows: line numbers, statement/justification fields, goal, clear button
+PROOF_LINE_FONT_SIZE = 12
 # Shared font size for section headers (Premises, Fitch Rules, File Operations, etc.)
 SECTION_HEADER_FONT_SIZE = 12
 # Vertical gap between inferred-line action buttons and the goal row
@@ -47,6 +49,9 @@ PALETTE_PREDICATES_SCROLL_MIN_HEIGHT = 140
 BUTTON_SIZE_SMALL = (30, 30)
 BUTTON_SIZE_MEDIUM = (35, 35)
 BUTTON_SIZE_LARGE = (40, 40)
+# Add-premise "+" control (half of BUTTON_SIZE_LARGE)
+ADD_PREMISE_BUTTON_SIZE = (20, 20)
+ADD_PREMISE_BUTTON_FONT_SIZE = 10
 # Between inferred rows: fixed height; icons sized to fit (no vertical layout jump on hover).
 INFERRED_BETWEEN_STRIP_HEIGHT = 16
 INFERRED_BETWEEN_ICON_SIZE = (16, 16)
@@ -207,7 +212,7 @@ STYLES = {
         color: {COLORS['text_light']};
         border: 1.5px solid {COLORS['navy_hover']};
         font-weight: bold;
-        font-size: 15px;
+        font-size: {PROOF_LINE_FONT_SIZE}px;
         padding: 4px 8px;
         border-radius: 16px;
         min-width: 1.4em;
@@ -218,7 +223,7 @@ STYLES = {
         color: {COLORS['text_light']};
         border: 1.5px solid {COLORS['forest_hover']};
         font-weight: bold;
-        font-size: 15px;
+        font-size: {PROOF_LINE_FONT_SIZE}px;
         padding: 4px 8px;
         border-radius: 16px;
         min-width: 1.4em;
@@ -229,7 +234,7 @@ STYLES = {
         color: {COLORS['text_light']};
         border: 1.5px solid {COLORS['subproof_hover']};
         font-weight: bold;
-        font-size: 15px;
+        font-size: {PROOF_LINE_FONT_SIZE}px;
         padding: 4px 8px;
         border-radius: 16px;
         min-width: 1.4em;
@@ -244,7 +249,7 @@ STYLES = {
             border-radius: 6px;
             padding: 6px;
             font-family: '{DEFAULT_FONT_FAMILY}', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            font-size: 12px;
+            font-size: {PROOF_LINE_FONT_SIZE}px;
         }}
         QLineEdit:focus {{
             border: 1px solid {COLORS['navy']};
@@ -259,7 +264,7 @@ STYLES = {
             border-radius: 6px;
             padding: 6px;
             font-family: '{DEFAULT_FONT_FAMILY}', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            font-size: 12px;
+            font-size: {PROOF_LINE_FONT_SIZE}px;
         }}
         QLineEdit:focus {{
             border: 1px solid {COLORS['forest']};
@@ -274,7 +279,7 @@ STYLES = {
             border-radius: 6px;
             padding: 6px;
             font-family: '{DEFAULT_FONT_FAMILY}', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            font-size: 12px;
+            font-size: {PROOF_LINE_FONT_SIZE}px;
         }}
         QLineEdit:focus {{
             border: 1px solid {COLORS['danger']};
@@ -290,7 +295,7 @@ STYLES = {
             border-radius: 6px;
             padding: 6px;
             font-family: '{DEFAULT_FONT_FAMILY}', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            font-size: 12px;
+            font-size: {PROOF_LINE_FONT_SIZE}px;
         }}
         QLineEdit:focus {{
             border: 1px solid {COLORS['navy']};
@@ -303,7 +308,7 @@ STYLES = {
             color: {COLORS['text_primary']};
             border: none;
             border-radius: 16px;
-            font-size: 12px;
+            font-size: {PROOF_LINE_FONT_SIZE}px;
             font-weight: bold;
         }}
         QPushButton:hover {{
@@ -539,7 +544,7 @@ STYLES = {
             border-radius: 6px;
             padding: 6px;
             font-family: '{DEFAULT_FONT_FAMILY}', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            font-size: 12px;
+            font-size: {PROOF_LINE_FONT_SIZE}px;
         }}
         QLineEdit:focus {{
             border: 1px solid {COLORS['navy']};
@@ -653,9 +658,9 @@ STYLES = {
             background-color: {COLORS['navy']};
             color: {COLORS['text_light']};
             border: none;
-            border-radius: 20px;
+            border-radius: {ADD_PREMISE_BUTTON_SIZE[0] // 2}px;
             font-weight: bold;
-            font-size: 20px;
+            font-size: {ADD_PREMISE_BUTTON_FONT_SIZE}px;
         }}
         QPushButton:hover {{
             background-color: {COLORS['navy_hover']};

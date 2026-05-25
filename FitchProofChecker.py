@@ -369,7 +369,7 @@ class MainWindow(QMainWindow):
 
         # Add button for premises
         add_premise_button = QPushButton("+")
-        add_premise_button.setFixedSize(*config.BUTTON_SIZE_LARGE)
+        add_premise_button.setFixedSize(*config.ADD_PREMISE_BUTTON_SIZE)
         add_premise_button.setToolTip("Add premise")
         add_premise_button.setStyleSheet(config.STYLES["round_success_button"])
         # Wrap: QPushButton.clicked emits bool; do not pass it to add_premise_field(focus_new=...)
