@@ -758,6 +758,8 @@ OPERATOR_MAP = {
 # File Extensions
 SUPPORTED_FILE_EXTENSIONS = [".proof", ".json"]
 DEFAULT_FILE_EXTENSION = ".proof"
+MAX_RECENT_PROOFS = 10
+RECENT_PROOFS_STORE_FILENAME = "recent_proofs.json"
 
 # Validation Settings
 VALIDATION_SETTINGS = {

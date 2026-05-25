@@ -1,4 +1,5 @@
 import sys
+import os
 from PyQt5.QtWidgets import (
     QApplication,
     QMainWindow,
@@ -17,6 +18,7 @@ from PyQt5.QtWidgets import (
     QFrame,
     QSizePolicy,
     QAction,
+    QMenu,
 )
 from PyQt5.QtGui import QPainter, QColor, QBrush, QFont, QPen
 from PyQt5.QtCore import Qt, QRect, QPoint
@@ -37,6 +39,7 @@ from ui_styles import (
     statement_placeholder,
 )
 from validation_states import ERROR_STATE, INVALID_STATE, PENDING_STATE, VALID_STATE
+from recent_proofs import RecentProofsHistory
 import math
 import json
 import re
@@ -259,6 +262,7 @@ class MainWindow(QMainWindow):
         # Initialize the proof structure
         self.proof = Proof()
         self.validation_service = ProofValidationService()
+        self.recent_proofs = RecentProofsHistory()
         
         # UI element lists (for backward compatibility during refactoring)
         self.edit_fields = []  # List to store all edit fields
@@ -327,6 +331,9 @@ class MainWindow(QMainWindow):
         act_load.setStatusTip("Load a proof from a file")
         act_load.triggered.connect(self.load_proof)
         file_menu.addAction(act_load)
+        self._recent_proofs_menu = QMenu("Load &Recent", self)
+        self._recent_proofs_menu.aboutToShow.connect(self._populate_recent_proofs_menu)
+        file_menu.addMenu(self._recent_proofs_menu)
         file_menu.addSeparator()
         act_quit = QAction("Exit", self)
         act_quit.setShortcut("Ctrl+Q")
@@ -2527,6 +2534,26 @@ class MainWindow(QMainWindow):
             # Set focus back to the input field
             field.setFocus()
 
+    def _populate_recent_proofs_menu(self):
+        """Rebuild Load Recent submenu from persisted MRU list."""
+        self._recent_proofs_menu.clear()
+        paths = self.recent_proofs.list_recent()
+        if not paths:
+            empty = QAction("(No recent proofs)", self)
+            empty.setEnabled(False)
+            self._recent_proofs_menu.addAction(empty)
+            return
+        for path in paths:
+            label = self.recent_proofs.display_name(path)
+            if not os.path.isfile(path):
+                label = f"{label} (missing)"
+            action = QAction(label, self)
+            action.setToolTip(path)
+            action.triggered.connect(
+                lambda checked=False, p=path: self.load_proof_from_path(p)
+            )
+            self._recent_proofs_menu.addAction(action)
+
     def save_proof(self):
         """Save premises, inferred lines (with justifications), subproof structure, and goal."""
         filename, _ = QFileDialog.getSaveFileName(
@@ -2540,20 +2567,30 @@ class MainWindow(QMainWindow):
             if not filename.endswith('.proof') and not filename.endswith('.json'):
                 filename += '.proof'
             
-            try:
-                self.sync_proof_with_ui()
-                proof_data = self.proof.export_to_json()
-                proof_data["goal"] = {
-                    "statement": (
-                        self.goal_field.text().strip()
-                        if hasattr(self, "goal_field") and self.goal_field is not None
-                        else ""
-                    ),
-                }
-                with open(filename, "w", encoding="utf-8") as f:
-                    json.dump(proof_data, f, indent=2, ensure_ascii=False)
-            except Exception:
-                pass
+            if self._write_proof_to_file(filename):
+                self.recent_proofs.add(filename)
+
+    def _write_proof_to_file(self, filename: str) -> bool:
+        try:
+            self.sync_proof_with_ui()
+            proof_data = self.proof.export_to_json()
+            proof_data["goal"] = {
+                "statement": (
+                    self.goal_field.text().strip()
+                    if hasattr(self, "goal_field") and self.goal_field is not None
+                    else ""
+                ),
+            }
+            with open(filename, "w", encoding="utf-8") as f:
+                json.dump(proof_data, f, indent=2, ensure_ascii=False)
+            return True
+        except Exception:
+            QMessageBox.warning(
+                self,
+                "Save Proof",
+                config.ERROR_MESSAGES["save_failed"].format(filename),
+            )
+            return False
 
     def load_proof(self):
         """Load proof from JSON (full structure) or legacy line1, line2, … format."""
@@ -2563,64 +2600,91 @@ class MainWindow(QMainWindow):
             "", 
             "Proof Files (*.proof);;JSON Files (*.json);;All Files (*)"
         )
-        
         if filename:
-            try:
-                with open(filename, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-            except Exception:
-                return
+            self.load_proof_from_path(filename)
 
-            if _is_legacy_flat_proof_json(data):
-                try:
-                    self.clear_edit_fields()
-                    keys = sorted(
-                        (k for k in data if isinstance(k, str) and k.startswith("line") and k[4:].isdigit()),
-                        key=lambda x: int(x[4:]),
-                    )
-                    n_lines = len(keys)
-                    for i in range(n_lines):
-                        self.add_edit_field_new(focus_new=(n_lines > 0 and i == n_lines - 1))
-                        if i < len(self.edit_fields):
-                            self.edit_fields[i].setText(str(data.get(keys[i], "") or ""))
-                    self._reset_check_proof_button_style()
-                except Exception:
-                    pass
-                return
+    def load_proof_from_path(self, filename: str):
+        """Load a proof from a path (file dialog or Load Recent menu)."""
+        if not os.path.isfile(filename):
+            QMessageBox.warning(
+                self,
+                "Load Proof",
+                config.ERROR_MESSAGES["file_not_found"].format(filename),
+            )
+            self.recent_proofs.remove(filename)
+            return
 
+        try:
+            with open(filename, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:
+            QMessageBox.warning(
+                self,
+                "Load Proof",
+                config.ERROR_MESSAGES["load_failed"].format(filename),
+            )
+            return
+
+        if _is_legacy_flat_proof_json(data):
             try:
                 self.clear_edit_fields()
-                self.proof.import_from_json(data)
-                for i, premise in enumerate(self.proof.premises):
-                    self.create_ui_for_proof_line(premise, insert_position=i)
-                    ui = self._get_line_ui(premise)
-                    fld = ui.get("field")
-                    if fld is not None:
-                        fld.setText(premise.statement or "")
-                for i, pline in enumerate(self.proof.lines):
-                    self.create_ui_for_proof_line(
-                        pline, insert_position=i, defer_inferred_row_layout=True
-                    )
-                    ui = self._get_line_ui(pline)
-                    fld = ui.get("field")
-                    if fld is not None:
-                        fld.setText(pline.statement or "")
-                    jf = ui.get("justification_field")
-                    if jf is not None:
-                        jf.setText(pline.justification or "")
-                self.refresh_inferred_section_layout()
-                self.update_all_ui_line_numbers()
-                if hasattr(self, "add_field_button"):
-                    self.update_subproof_buttons()
-                self.update_tab_order()
-                self.update_add_button_state()
-                g = data.get("goal") if isinstance(data, dict) else None
-                if isinstance(g, dict):
-                    if hasattr(self, "goal_field") and self.goal_field is not None:
-                        self.goal_field.setText(g.get("statement", "") or "")
+                keys = sorted(
+                    (k for k in data if isinstance(k, str) and k.startswith("line") and k[4:].isdigit()),
+                    key=lambda x: int(x[4:]),
+                )
+                n_lines = len(keys)
+                for i in range(n_lines):
+                    self.add_edit_field_new(focus_new=(n_lines > 0 and i == n_lines - 1))
+                    if i < len(self.edit_fields):
+                        self.edit_fields[i].setText(str(data.get(keys[i], "") or ""))
                 self._reset_check_proof_button_style()
+                self.recent_proofs.add(filename)
             except Exception:
-                pass
+                QMessageBox.warning(
+                    self,
+                    "Load Proof",
+                    config.ERROR_MESSAGES["load_failed"].format(filename),
+                )
+            return
+
+        try:
+            self.clear_edit_fields()
+            self.proof.import_from_json(data)
+            for i, premise in enumerate(self.proof.premises):
+                self.create_ui_for_proof_line(premise, insert_position=i)
+                ui = self._get_line_ui(premise)
+                fld = ui.get("field")
+                if fld is not None:
+                    fld.setText(premise.statement or "")
+            for i, pline in enumerate(self.proof.lines):
+                self.create_ui_for_proof_line(
+                    pline, insert_position=i, defer_inferred_row_layout=True
+                )
+                ui = self._get_line_ui(pline)
+                fld = ui.get("field")
+                if fld is not None:
+                    fld.setText(pline.statement or "")
+                jf = ui.get("justification_field")
+                if jf is not None:
+                    jf.setText(pline.justification or "")
+            self.refresh_inferred_section_layout()
+            self.update_all_ui_line_numbers()
+            if hasattr(self, "add_field_button"):
+                self.update_subproof_buttons()
+            self.update_tab_order()
+            self.update_add_button_state()
+            g = data.get("goal") if isinstance(data, dict) else None
+            if isinstance(g, dict):
+                if hasattr(self, "goal_field") and self.goal_field is not None:
+                    self.goal_field.setText(g.get("statement", "") or "")
+            self._reset_check_proof_button_style()
+            self.recent_proofs.add(filename)
+        except Exception:
+            QMessageBox.warning(
+                self,
+                "Load Proof",
+                config.ERROR_MESSAGES["load_failed"].format(filename),
+            )
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Tab:
