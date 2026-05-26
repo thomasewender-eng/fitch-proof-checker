@@ -230,6 +230,8 @@ class ProofValidator:
             r"^∃\s*Elim(?:ination)?\s*:?\s*(.+)$",
             r"^€\s*Elim(?:ination)?\s*:?\s*(.+)$",
             r"^Existential\s*Elim(?:ination)?\s*:?\s*(.+)$",
+            r"^∃\s*E\s*:?\s*(.+)$",
+            r"^€\s*E\s*:?\s*(.+)$",
         ):
             m = re.match(pat, text, re.IGNORECASE)
             if m:
