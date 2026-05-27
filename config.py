@@ -301,6 +301,30 @@ STYLES = {
             border: 1px solid {COLORS['navy']};
         }}
     """,
+
+    # Fresh-name combo on subproof start (∀I / ∃E). Must set popup colors explicitly —
+    # on macOS, ancestor QWidget stylesheets leave QAbstractItemView text white on white.
+    'fresh_constant_combo': f"""
+        QComboBox {{
+            background-color: {COLORS['background_input']};
+            color: {COLORS['text_primary']};
+            border: 1px solid {COLORS['border_light']};
+            border-radius: 6px;
+            padding: 4px 6px;
+            font-family: '{DEFAULT_FONT_FAMILY}', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            font-size: {PROOF_LINE_FONT_SIZE}px;
+        }}
+        QComboBox:focus {{
+            border: 1px solid {COLORS['navy']};
+        }}
+        QComboBox QAbstractItemView {{
+            background-color: {COLORS['background_white']};
+            color: {COLORS['text_primary']};
+            selection-background-color: {COLORS['navy']};
+            selection-color: {COLORS['text_light']};
+            border: 1px solid {COLORS['border_light']};
+        }}
+    """,
     
     'clear_button': f"""
         QPushButton {{

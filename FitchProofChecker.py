@@ -1764,6 +1764,7 @@ class MainWindow(QMainWindow):
         fresh_constant_combo = None
         if proof_line.line_type == "subproof_start":
             fresh_constant_combo = QComboBox()
+            fresh_constant_combo.setStyleSheet(config.STYLES["fresh_constant_combo"])
             fresh_constant_combo.setToolTip(
                 "Fresh name for ∀I (a-f). For a general conditional, enter the antecedent P(c) in the statement "
                 "field on this same line. Leave blank for subproofs used only with ¬I, →I, nested ∀I shells, etc."
