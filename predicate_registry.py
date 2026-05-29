@@ -14,6 +14,9 @@ class PredicateRegistry:
             'B': 1,
             'C': 1,
             'D': 1,
+            'Boy': 1,
+            'Girl': 1,
+            'Likes': 2,
             'Cube': 1, 'Tet': 1, 'Dodec': 1,
             'Small': 1, 'Medium': 1, 'Large': 1,
             'LeftOf': 2, 'RightOf': 2, 'FrontOf': 2, 'BackOf': 2,
@@ -21,7 +24,7 @@ class PredicateRegistry:
             'Smaller': 2, 'SameSize': 2, 'Larger': 2
         }
         # Predicates allowed in formulas but intentionally hidden from the UI palette.
-        self._hidden_predicates = {'P', 'Q', 'R', 'A', 'B', 'C', 'D'}
+        self._hidden_predicates = {'P', 'Q', 'R', 'A', 'B', 'C', 'D', 'Boy', 'Girl', 'Likes'}
     
     def get_predicates(self):
         """Get all predicates as a dictionary {name: arity}"""

@@ -13,3 +13,5 @@ __pycache__/
 *.pyzwzwzwzwzw
 exercise*.proof
 proofs/*
+BoyGirlFlawedProof.proof
+BoyGirlRightDirection.proof
