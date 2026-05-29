@@ -28,6 +28,10 @@ class PredicateParser:
             '|': 2, '∨': 2,
             '->': 1, '→': 1, '<->': 1, '↔': 1
         }
+        # Quantifier scope ends at binary connectives only; unary ¬/! may start the matrix (e.g. ∃x¬P(x)).
+        binary_operator_precedence = {
+            k: v for k, v in operator_precedence.items() if k not in ('!', '¬')
+        }
 
         if tokens[0] == '(':  # Parenthesized expression
             count = 1
@@ -74,7 +78,7 @@ class PredicateParser:
                 quantified_tokens = []
                 rest = []
                 for i, token in enumerate(tokens[2:], 2):
-                    if token in operator_precedence:
+                    if token in binary_operator_precedence:
                         rest = tokens[i:]
                         break
                     quantified_tokens.append(token)
@@ -111,7 +115,7 @@ class PredicateParser:
                 quantified_tokens = []
                 rest = []
                 for i, token in enumerate(tokens[2:], 2):
-                    if token in operator_precedence:
+                    if token in binary_operator_precedence:
                         rest = tokens[i:]
                         break
                     quantified_tokens.append(token)
