@@ -77,8 +77,16 @@ class PredicateParser:
             else:
                 quantified_tokens = []
                 rest = []
+                depth = 0
                 for i, token in enumerate(tokens[2:], 2):
-                    if token in binary_operator_precedence:
+                    if token == '(':
+                        depth += 1
+                    elif token == ')':
+                        depth -= 1
+                    # Only a top-level (depth 0) binary connective ends the
+                    # quantifier scope; operators inside the matrix's own
+                    # parentheses (e.g. ¬(P(x) ∧ Q(x))) must be kept.
+                    if depth == 0 and token in binary_operator_precedence:
                         rest = tokens[i:]
                         break
                     quantified_tokens.append(token)
@@ -114,8 +122,16 @@ class PredicateParser:
             else:
                 quantified_tokens = []
                 rest = []
+                depth = 0
                 for i, token in enumerate(tokens[2:], 2):
-                    if token in binary_operator_precedence:
+                    if token == '(':
+                        depth += 1
+                    elif token == ')':
+                        depth -= 1
+                    # Only a top-level (depth 0) binary connective ends the
+                    # quantifier scope; operators inside the matrix's own
+                    # parentheses (e.g. ¬(P(x) ∧ Q(x))) must be kept.
+                    if depth == 0 and token in binary_operator_precedence:
                         rest = tokens[i:]
                         break
                     quantified_tokens.append(token)

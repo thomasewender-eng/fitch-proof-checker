@@ -170,6 +170,50 @@ class Proof:
         self.renumber_lines()
         return line
 
+    def insert_inferred_after_flat_index(
+        self,
+        after_index: int,
+        statement: str = "",
+        justification: str = "",
+        target_subproof=None,
+    ):
+        """Insert an inferred line at proof.lines[after_index + 1] using flat list position.
+
+        Unlike add_line(insert_after=line_number), this uses the index in the flat
+        proof.lines list so UI gap indices stay authoritative after renumbering.
+        """
+        if after_index < -1 or after_index > len(self.lines):
+            raise IndexError(f"after_index {after_index} out of range for {len(self.lines)} lines")
+
+        line = ProofLine(self.next_line_number, statement, justification, "inferred")
+        insert_at = after_index + 1
+        self.lines.insert(insert_at, line)
+
+        above = self.lines[after_index] if after_index >= 0 else None
+        if target_subproof == "auto":
+            resolved_subproof = None
+            if above is not None:
+                if above.line_type == "subproof_start" and getattr(above, "subproof", None):
+                    resolved_subproof = above.subproof
+                elif above.parent_subproof is not None:
+                    resolved_subproof = above.parent_subproof
+        else:
+            resolved_subproof = target_subproof
+
+        if resolved_subproof is None:
+            line.parent_subproof = None
+        elif above is None:
+            line.parent_subproof = resolved_subproof
+            resolved_subproof.lines.append(line)
+        elif above is resolved_subproof.start_line or above in resolved_subproof.lines:
+            self._attach_inferred_in_subproof(resolved_subproof, line, above)
+        else:
+            line.parent_subproof = resolved_subproof
+            resolved_subproof.lines.append(line)
+
+        self.renumber_lines()
+        return line
+
     def start_subproof(
         self,
         statement,

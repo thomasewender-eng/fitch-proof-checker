@@ -143,9 +143,7 @@ class InferredBetweenStrip(QWidget):
         self._btn_add.setFixedSize(*sz)
         self._btn_add.setStyleSheet(config.STYLES["inferred_between_icon_add"])
         self._btn_add.setToolTip("Insert inferred sentence after the line above")
-        self._btn_add.clicked.connect(
-            lambda: self._main_window.insert_inferred_line_between(self._after_index)
-        )
+        self._btn_add.clicked.connect(self._on_add_clicked)
 
         self._btn_sub = QPushButton("⊢")
         self._btn_sub.setFixedSize(*sz)
@@ -195,6 +193,9 @@ class InferredBetweenStrip(QWidget):
         root.addWidget(self._right_spacer)
 
         self.refresh_geometry()
+
+    def _on_add_clicked(self):
+        self._main_window.insert_inferred_line_between(self._after_index)
 
     def refresh_geometry(self):
         mw = self._main_window
@@ -422,9 +423,11 @@ class MainWindow(QMainWindow):
         # Add button to add more fields
         self.add_field_button = QPushButton("+")
         self.add_field_button.setFixedSize(*config.BUTTON_SIZE_LARGE)
-        self.add_field_button.setToolTip("New line")
+        self.add_field_button.setToolTip(
+            "New line after the last inferred sentence (above the goal)"
+        )
         self.add_field_button.setStyleSheet(config.STYLES["add_button"])
-        self.add_field_button.clicked.connect(self.add_edit_field_at_focus)
+        self.add_field_button.clicked.connect(self.add_edit_field_before_goal)
         self.buttons_layout.addWidget(self.add_field_button)
         
         # Add button for new subproof
@@ -432,7 +435,7 @@ class MainWindow(QMainWindow):
         self.add_subproof_button.setFixedSize(*config.BUTTON_SIZE_LARGE)
         self.add_subproof_button.setToolTip("New subproof")
         self.add_subproof_button.setStyleSheet(config.STYLES["subproof_button"])
-        self.add_subproof_button.clicked.connect(self.add_subproof_at_focus)
+        self.add_subproof_button.clicked.connect(self.add_subproof_before_goal)
         self.buttons_layout.addWidget(self.add_subproof_button)
         
         # Add button for adding line in current subproof
@@ -961,23 +964,62 @@ class MainWindow(QMainWindow):
                 return i
         return None
 
+    def _anchor_line_for_statement_field(self, field):
+        """Map a statement QLineEdit to its ProofLine (not edit_fields index)."""
+        if field is None:
+            return None
+        return self._proof_line_for_statement_field(field)
+
+    def _trailing_proof_line(self):
+        """Last inferred line in the proof — anchor for toolbar actions above the goal."""
+        return self.proof.lines[-1] if self.proof.lines else None
+
+    def _append_line_at_proof_end(self):
+        """Append a new inferred line after the last proof line, in that line's scope.
+
+        Position is ALWAYS the very bottom (just above the goal) and is completely
+        independent of which sentence field currently has focus. This is what every
+        bottom-toolbar line-adding button uses, so repeated presses never redirect
+        insertion to the previously focused intermediate line.
+        """
+        if not self.proof.lines:
+            return self.add_edit_field_new()
+        last_idx = len(self.proof.lines) - 1
+        scope = self._line_innermost_scope(self.proof.lines[last_idx])
+        return self._insert_at_proof_index(last_idx, target_subproof=scope)
+
+    def add_edit_field_before_goal(self):
+        """Toolbar + (top-level context): append a new line at the very end of the proof."""
+        self._append_line_at_proof_end()
+
+    def _subproof_last_flat_index(self, subproof):
+        """Largest index in proof.lines belonging to `subproof` (its header or any nested line)."""
+        if subproof is None:
+            return -1
+        members = {id(line) for line in subproof.get_all_lines()}
+        if subproof.start_line is not None:
+            members.add(id(subproof.start_line))
+        last = -1
+        for i, line in enumerate(self.proof.lines):
+            if id(line) in members:
+                last = i
+        return last
+
     def add_edit_field_at_focus(self):
-        """Add a new edit field after the currently focused field"""
-        idx = self.get_focused_edit_field_index()
+        """Add a new edit field after the currently focused field (legacy / internal)."""
         anchor = None
-        if idx is not None and idx < len(self.proof.lines):
-            anchor = self.proof.lines[idx]
-        elif self.last_focused_field in self.edit_fields:
-            lf_idx = self.edit_fields.index(self.last_focused_field)
-            if 0 <= lf_idx < len(self.proof.lines):
-                anchor = self.proof.lines[lf_idx]
-        elif self.proof.lines:
-            # Toolbar click may leave no inferred field focused; append after the
-            # current last line so scope follows the trailing context.
-            anchor = self.proof.lines[-1]
+        idx = self.get_focused_edit_field_index()
+        if idx is not None and idx < len(self.edit_fields):
+            anchor = self._anchor_line_for_statement_field(self.edit_fields[idx])
+        elif self.last_focused_field is not None:
+            anchor = self._anchor_line_for_statement_field(self.last_focused_field)
+        if anchor is None and self.proof.lines:
+            anchor = self._trailing_proof_line()
 
         if anchor is not None:
-            self.add_edit_field_new(insert_after_line=anchor.line_number)
+            self._insert_inferred_after_anchor(
+                anchor, self._line_innermost_scope(anchor)
+            )
         else:
             self.add_edit_field_new()
 
@@ -1012,17 +1054,29 @@ class MainWindow(QMainWindow):
 
             return line
 
-    def add_subproof_at_focus(self):
-        """Add a new subproof after the currently focused field"""
+    def add_subproof_before_goal(self):
+        """Start a new subproof after the last inferred line (toolbar ⊢ above goal)."""
         print("[Subproof/UI] Button pressed: New subproof (⊢)")
-        idx = self.get_focused_edit_field_index()
+        anchor = self._trailing_proof_line()
+        if anchor is not None:
+            self.add_subproof_new(
+                insert_after_line=anchor.line_number,
+                parent_subproof=self._line_innermost_scope(anchor),
+            )
+        else:
+            self.add_subproof_new(parent_subproof=None)
+
+    def add_subproof_at_focus(self):
+        """Add a new subproof after the currently focused field."""
+        print("[Subproof/UI] Button pressed: New subproof at focus (⊢)")
         anchor = None
-        if idx is not None and idx < len(self.proof.lines):
-            anchor = self.proof.lines[idx]
-        elif self.proof.lines:
-            # If focus is currently on a non-inferred widget (e.g. goal/palette),
-            # treat the last inferred line as anchor for the top-toolbar action.
-            anchor = self.proof.lines[-1]
+        idx = self.get_focused_edit_field_index()
+        if idx is not None and idx < len(self.edit_fields):
+            anchor = self._anchor_line_for_statement_field(self.edit_fields[idx])
+        elif self.last_focused_field is not None:
+            anchor = self._anchor_line_for_statement_field(self.last_focused_field)
+        if anchor is None and self.proof.lines:
+            anchor = self._trailing_proof_line()
 
         if anchor is not None:
             self.add_subproof_new(
@@ -1030,7 +1084,6 @@ class MainWindow(QMainWindow):
                 parent_subproof=self._line_innermost_scope(anchor),
             )
         else:
-            # Empty proof: first subproof is top-level.
             self.add_subproof_new(parent_subproof=None)
 
     def add_subproof_new(self, insert_after_line=None, parent_subproof="auto"):
@@ -1068,12 +1121,14 @@ class MainWindow(QMainWindow):
             return line, subproof
 
     def add_subproof_line_at_focus(self):
-        """Add a new line in subproof after the currently focused field"""
+        """Toolbar + shown while inside a subproof: append at the very end of the proof.
+
+        Position is the absolute bottom (above the goal), independent of focus, so repeated
+        presses never insert after the previously focused intermediate line. Use the hover
+        '+' strip between rows for precise placement inside a specific subproof.
+        """
         print("[Subproof/UI] Button pressed: Add line in subproof (+)")
-        anchor = self._toolbar_anchor_line()
-        if anchor is None:
-            return
-        self._insert_inferred_after_anchor(anchor, self._line_innermost_scope(anchor))
+        self._append_line_at_proof_end()
 
     def add_subproof_line_new(self, insert_after_line=None):
         """Compatibility wrapper: insert after cited line in that line's innermost scope."""
@@ -1434,11 +1489,20 @@ class MainWindow(QMainWindow):
                     widget.setEnabled(len(self.premise_fields) < self.max_fields)
                     break
 
+    def _anchor_is_inside_subproof_body(self, line):
+        """True when the focused line is part of a subproof body (not a top-level sentence)."""
+        if line is None:
+            return False
+        if line.line_type == "subproof_start":
+            return True
+        if line.parent_subproof is None:
+            return False
+        return line in line.parent_subproof.lines
+
     def update_subproof_buttons(self):
         """Show top-toolbar actions based on active inferred-line scope."""
         anchor = self._toolbar_anchor_line()
-        scope = self._line_innermost_scope(anchor) if anchor is not None else None
-        if scope is None:
+        if not self._anchor_is_inside_subproof_body(anchor):
             self.add_field_button.setVisible(True)
             self.add_subproof_button.setVisible(True)
             self.add_subproof_line_button.setVisible(False)
@@ -1455,14 +1519,17 @@ class MainWindow(QMainWindow):
         self.add_nested_subproof_button.setVisible(True)    # nested subproof
 
     def finish_subproof_add_line(self):
-        """Add a line at the parent level of the active subproof."""
+        """Add a line at the parent level, after the whole active subproof."""
         print("[Subproof/UI] Button pressed: Finish subproof, add line (⊣+)")
         anchor = self._toolbar_anchor_line()
         if anchor is None:
             return
         scope = self._line_innermost_scope(anchor)
         parent_scope = scope.parent_subproof if scope is not None else None
-        self._insert_inferred_after_anchor(anchor, parent_scope)
+        last_idx = self._subproof_last_flat_index(scope)
+        if last_idx < 0:
+            last_idx = len(self.proof.lines) - 1
+        self._insert_at_proof_index(last_idx, target_subproof=parent_scope)
 
     def add_subproof_line(self, insert_after_index=None):
         """Add a new line at the current subproof level"""
@@ -1967,30 +2034,63 @@ class MainWindow(QMainWindow):
         return getattr(line, "parent_subproof", None)
 
     def _toolbar_anchor_line(self):
-        """Best anchor line for top-toolbar actions (focused, last focused, or trailing line)."""
+        """Best anchor line for subproof-toolbar actions (focused field, else trailing line)."""
         idx = self.get_focused_edit_field_index()
-        if idx is not None and idx < len(self.proof.lines):
-            return self.proof.lines[idx]
-        if self.last_focused_field in self.edit_fields:
-            lf_idx = self.edit_fields.index(self.last_focused_field)
-            if 0 <= lf_idx < len(self.proof.lines):
-                return self.proof.lines[lf_idx]
-        if self.proof.lines:
-            return self.proof.lines[-1]
-        return None
+        if idx is not None and idx < len(self.edit_fields):
+            line = self._anchor_line_for_statement_field(self.edit_fields[idx])
+            if line is not None:
+                return line
+        if self.last_focused_field is not None:
+            line = self._anchor_line_for_statement_field(self.last_focused_field)
+            if line is not None:
+                return line
+        return self._trailing_proof_line()
 
-    def _insert_inferred_after_anchor(self, anchor_line, target_scope):
-        """Insert inferred line after anchor, explicitly in target scope (None = top level)."""
-        if anchor_line is None or len(self.proof.lines) >= self.max_fields:
+    def _scope_for_gap_insert(self, after_index: int):
+        """Subproof scope for a new line in the gap after proof.lines[after_index].
+
+        A line inserted in a gap continues the scope of the line directly above it:
+        - below a subproof header -> inside that subproof (its first body line);
+        - below any other line -> that line's own scope.
+        It never silently jumps to a shallower scope just because the line below
+        the gap happens to be shallower (e.g. the gap after the last line of a
+        subproof). Moving one level up is the job of the dedicated finish-subproof
+        buttons (⊣+, ⊣⊢), not the plain insert.
+        """
+        above = self.proof.lines[after_index]
+        return self._line_innermost_scope(above)
+
+    def _insert_at_proof_index(self, after_index: int, target_subproof="auto"):
+        """Insert after proof.lines[after_index] by flat index (ignores statement-field focus).
+
+        target_subproof:
+          - "auto": derive scope from the surrounding lines (used by the hover gap +).
+          - None: force a top-level line.
+          - Subproof: place the new line in that subproof.
+        """
+        if len(self.proof.lines) >= self.max_fields:
             return None
+        if after_index < -1 or after_index >= len(self.proof.lines):
+            return None
+
         self.sync_proof_with_ui()
-        threshold = anchor_line.line_number
-        self._bump_justifications_after_threshold(threshold)
+        above = self.proof.lines[after_index] if after_index >= 0 else None
+        if above is not None:
+            self._bump_justifications_after_threshold(above.line_number)
         self.sync_proof_with_ui()
-        line = self.proof.add_line(
-            "", "", insert_after=threshold, target_subproof=target_scope
+
+        if target_subproof == "auto":
+            if after_index + 1 < len(self.proof.lines):
+                target_subproof = self._scope_for_gap_insert(after_index)
+            else:
+                target_subproof = (
+                    self._line_innermost_scope(above) if above is not None else None
+                )
+
+        line = self.proof.insert_inferred_after_flat_index(
+            after_index, "", "", target_subproof=target_subproof
         )
-        insert_pos = self.proof.lines.index(line)
+        insert_pos = after_index + 1
         ui = self.create_ui_for_proof_line(
             line, insert_position=insert_pos, defer_inferred_row_layout=True
         )
@@ -2004,41 +2104,21 @@ class MainWindow(QMainWindow):
         self._focus_statement_field(ui.get("field"))
         return line
 
-    def _scope_of_next_line(self, after_index: int):
-        """Scope of the line below a between-gap; determines insertion scope for that position."""
-        if after_index < 0 or after_index >= len(self.proof.lines) - 1:
+    def _insert_inferred_after_anchor(self, anchor_line, target_scope):
+        """Insert inferred line after anchor, explicitly in target scope (None = top level)."""
+        if anchor_line is None:
             return None
-        return self._line_innermost_scope(self.proof.lines[after_index + 1])
+        try:
+            after_index = self.proof.lines.index(anchor_line)
+        except ValueError:
+            return None
+        return self._insert_at_proof_index(after_index, target_subproof=target_scope)
 
     def insert_inferred_line_between(self, after_index: int):
         """Insert an inferred line between proof.lines[after_index] and proof.lines[after_index + 1]."""
-        if len(self.proof.lines) >= self.max_fields:
-            return
         if after_index < 0 or after_index >= len(self.proof.lines) - 1:
             return
-        self.sync_proof_with_ui()
-        anchor_above = self.proof.lines[after_index]
-        threshold = anchor_above.line_number
-        self._bump_justifications_after_threshold(threshold)
-        self.sync_proof_with_ui()
-        # "+ after line above" must follow the scope of the line above this gap.
-        # Do not jump multiple levels just because the line below is at a different depth.
-        target_scope = self._line_innermost_scope(anchor_above)
-        line = self.proof.add_line(
-            "", "", insert_after=threshold, target_subproof=target_scope
-        )
-        insert_pos = self.proof.lines.index(line)
-        ui = self.create_ui_for_proof_line(
-            line, insert_position=insert_pos, defer_inferred_row_layout=True
-        )
-        self.proof.renumber_lines()
-        self.update_all_ui_line_numbers()
-        self.refresh_inferred_section_layout()
-        if hasattr(self, "add_field_button"):
-            self.update_subproof_buttons()
-        self.update_tab_order()
-        self.update_add_button_state()
-        self._focus_statement_field(ui.get("field"))
+        self._insert_at_proof_index(after_index)
 
     def insert_subproof_between(self, after_index: int):
         """Start a new subproof after proof.lines[after_index] (between that line and the next)."""
@@ -2048,39 +2128,23 @@ class MainWindow(QMainWindow):
             return
         self.sync_proof_with_ui()
         threshold = self.proof.lines[after_index].line_number
+        # Compute the gap scope before bumping justifications shifts indices, so a
+        # subproof header directly above the gap nests the new subproof inside it.
+        parent_scope = self._scope_for_gap_insert(after_index)
         self._bump_justifications_after_threshold(threshold)
         self.sync_proof_with_ui()
-        parent_scope = self._scope_of_next_line(after_index)
         self.add_subproof_new(insert_after_line=threshold, parent_subproof=parent_scope)
 
     def finish_subproof_add_line_at_between(self, after_index: int):
         """Insert a line one scope level above the line above the gap."""
         if after_index < 0 or after_index >= len(self.proof.lines):
             return
-        if len(self.proof.lines) >= self.max_fields:
-            return
-        self.sync_proof_with_ui()
         anchor = self.proof.lines[after_index]
         anchor_scope = self._line_innermost_scope(anchor)
         if anchor_scope is None:
             return
         target_scope = anchor_scope.parent_subproof
-        threshold = anchor.line_number
-        self._bump_justifications_after_threshold(threshold)
-        self.sync_proof_with_ui()
-        line = self.proof.add_line(
-            "", "", insert_after=threshold, target_subproof=target_scope
-        )
-        insert_pos = self.proof.lines.index(line)
-        ui = self.create_ui_for_proof_line(
-            line, insert_position=insert_pos, defer_inferred_row_layout=True
-        )
-        self.proof.renumber_lines()
-        self.update_all_ui_line_numbers()
-        self.refresh_inferred_section_layout()
-        self.update_tab_order()
-        self.update_add_button_state()
-        self._focus_statement_field(ui.get("field"))
+        self._insert_at_proof_index(after_index, target_subproof=target_scope)
 
     def finish_subproof_start_new_at_between(self, after_index: int):
         """Start a sibling subproof one scope above the line above the gap."""
