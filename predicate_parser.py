@@ -9,6 +9,7 @@ from predicate_registry import predicate_registry
 class PredicateParser:
     def __init__(self):
         self.predicates = predicate_registry.get_predicates()
+        self.sentence_letters = predicate_registry.get_sentence_letters()
 
     def parse(self, input_string: str) -> Union[Tuple[str, List[str]], List[Union[str, List]]]:
         tokens = self._tokenize(input_string)
@@ -144,7 +145,20 @@ class PredicateParser:
 
         if tokens[0] in self.predicates:
             predicate = tokens[0]
-            if len(tokens) < 3 or tokens[1] != '(':  # Must have at least pred ( ... )
+            has_arg_list = len(tokens) >= 2 and tokens[1] == '('
+            if not has_arg_list:
+                # A scheme letter without an argument list is a 0-ary atomic
+                # sentence (e.g. Q on its own); other predicates require args.
+                if predicate in self.sentence_letters:
+                    atom = (predicate, [])
+                    rest = tokens[1:]
+                    if not rest:
+                        return atom
+                    if rest[0] in operator_precedence and operator_precedence[rest[0]] >= precedence:
+                        return [rest[0], atom, self._parse_expression(rest[1:], operator_precedence[rest[0]])]
+                    return atom
+                raise ValueError(f"Invalid syntax for predicate {predicate}")
+            if len(tokens) < 3:  # Must have at least pred ( ... )
                 raise ValueError(f"Invalid syntax for predicate {predicate}")
             # Find the matching closing parenthesis
             count = 1

@@ -25,10 +25,21 @@ class PredicateRegistry:
         }
         # Predicates allowed in formulas but intentionally hidden from the UI palette.
         self._hidden_predicates = {'P', 'Q', 'R', 'A', 'B', 'C', 'D', 'Boy', 'Girl', 'Likes'}
+        # Generic scheme letters that may also be used as 0-ary atoms (sentence
+        # letters), e.g. `Q` on its own, in addition to a predicate form `Q(a)`.
+        self._sentence_letters = {'P', 'Q', 'R', 'A', 'B', 'C', 'D'}
     
     def get_predicates(self):
         """Get all predicates as a dictionary {name: arity}"""
         return self._predicates.copy()
+
+    def get_sentence_letters(self):
+        """Scheme letters usable as bare 0-ary atomic sentences."""
+        return set(self._sentence_letters)
+
+    def is_sentence_letter(self, name):
+        """True if `name` may be used as a bare 0-ary atomic sentence."""
+        return name in self._sentence_letters
 
     def get_palette_predicates(self):
         """Get predicates shown in the UI palette (excludes hidden scheme predicates)."""
