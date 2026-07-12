@@ -1,7 +1,7 @@
 # rule_validator.py
 
 from typing import List, Dict, Tuple, Optional, Union
-from predicate_parser import PredicateParser
+from fitch_core.predicate_parser import PredicateParser
 
 class RuleValidator:
     def __init__(self):

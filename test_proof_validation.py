@@ -3,8 +3,8 @@
 import json
 from pathlib import Path
 
-from proof_model import Proof
-from proof_validation import ProofValidator
+from fitch_core.proof_model import Proof
+from fitch_core.proof_validation import ProofValidator
 
 
 def test_parse_existential_elim_accepts_space_before_e():

@@ -14,3 +14,7 @@ __pycache__/
 exercise*.proof
 proofs/*
 *.proof
+
+dist/
+build/
+*.egg-info/

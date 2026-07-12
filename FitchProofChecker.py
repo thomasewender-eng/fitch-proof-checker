@@ -24,12 +24,12 @@ from PyQt5.QtGui import QPainter, QColor, QBrush, QFont, QPen
 from PyQt5.QtCore import Qt, QRect, QPoint
 import PyQt5.QtCore as QtCore
 import config
-from predicate_parser import PredicateParser
-from predicate_registry import predicate_registry
-from proof_model import Proof
-from proof_validation_service import ProofValidationService
+from fitch_core.predicate_parser import PredicateParser
+from fitch_core.predicate_registry import predicate_registry
+from fitch_core.proof_model import Proof
+from fitch_core.proof_validation_service import ProofValidationService
 from ui_components import ClickableResultLabel, FocusTrackingLineEdit
-from text_processing import (
+from fitch_core.text_processing import (
     apply_regex_replacement_with_cursor,
     text_processor,
 )
@@ -38,7 +38,7 @@ from ui_styles import (
     result_visual,
     statement_placeholder,
 )
-from validation_states import ERROR_STATE, INVALID_STATE, PENDING_STATE, VALID_STATE
+from fitch_core.validation_states import ERROR_STATE, INVALID_STATE, PENDING_STATE, VALID_STATE
 from recent_proofs import RecentProofsHistory
 import math
 import json

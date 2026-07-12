@@ -3,8 +3,8 @@
 import re
 from typing import List, Union, Tuple
 
-from fol_dialect import validate_predicate_argument, validate_quantifier_variable
-from predicate_registry import predicate_registry
+from .fol_dialect import validate_predicate_argument, validate_quantifier_variable
+from .predicate_registry import predicate_registry
 
 class PredicateParser:
     def __init__(self):

@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fitch-core"
+version = "0.82.0"
+description = "UI-free core of the Fitch Proof Checker: proof model, inference-rule validation (B&E dialect, boxed constants), parsing, and .proof JSON handling"
+requires-python = ">=3.9"
+# Pure Python, no runtime dependencies — required so the wheel loads in Pyodide.
+dependencies = []
+
+[tool.setuptools]
+# Only the core package goes into the wheel; the PyQt5 GUI modules at the
+# repository root are deliberately excluded.
+packages = ["fitch_core"]
+
+[tool.pytest.ini_options]
+# test.py is an unrelated scratch file (imports torch); simple_test.py is a demo script.
+addopts = "--ignore=test.py"

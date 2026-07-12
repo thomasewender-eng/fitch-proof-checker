@@ -1,7 +1,7 @@
 # predicate_evaluator.py
 
 from typing import Union, List, Tuple
-from predicate_registry import predicate_registry
+from .predicate_registry import predicate_registry
 
 class PredicateEvaluator:
     def __init__(self, tarski_world):

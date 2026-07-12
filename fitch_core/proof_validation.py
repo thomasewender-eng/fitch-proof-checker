@@ -7,8 +7,8 @@ organization in `proof_model.py`.
 
 import re
 
-from fol_dialect import is_fol_atomic_term, is_fol_name, iter_dialect_names
-from predicate_parser import PredicateParser
+from .fol_dialect import is_fol_atomic_term, is_fol_name, iter_dialect_names
+from .predicate_parser import PredicateParser
 
 
 class ProofValidator:

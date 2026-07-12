@@ -100,7 +100,7 @@ class Proof:
         proof.validate_* and proof.parse_justification during migration.
         """
         if name == "parse_justification" or name.startswith("validate_"):
-            from proof_validation import ProofValidator
+            from .proof_validation import ProofValidator
 
             validator = ProofValidator(self)
             attr = getattr(validator, name, None)

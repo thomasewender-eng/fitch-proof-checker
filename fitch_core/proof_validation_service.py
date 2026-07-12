@@ -8,8 +8,8 @@ does not need to know how validation states are derived.
 from dataclasses import dataclass
 from typing import Dict
 
-from proof_model import Proof, ProofLine
-from validation_states import ERROR_STATE, INVALID_STATE, VALID_STATE
+from .proof_model import Proof, ProofLine
+from .validation_states import ERROR_STATE, INVALID_STATE, VALID_STATE
 
 
 @dataclass(frozen=True)
