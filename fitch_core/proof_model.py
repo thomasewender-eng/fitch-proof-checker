@@ -232,15 +232,6 @@ class Proof:
                     resolved_parent = prev.parent_subproof
         else:
             resolved_parent = parent_subproof
-        parent_start = (
-            resolved_parent.start_line.line_number
-            if resolved_parent and resolved_parent.start_line
-            else None
-        )
-        print(
-            f"[Subproof] start_subproof called "
-            f"(parent_start={parent_start}, insert_after={insert_after})"
-        )
         line = ProofLine(
             self.next_line_number,
             statement,
@@ -267,41 +258,16 @@ class Proof:
         self.subproofs.append(subproof)
         self.current_subproof = None
         self.renumber_lines()
-        print(
-            f"[Subproof] opened subproof at line {line.line_number} "
-            f"(parent_start={parent_start})"
-        )
         return line, subproof
 
     def end_current_subproof(self):
         if self.current_subproof:
-            closing_start = (
-                self.current_subproof.start_line.line_number
-                if self.current_subproof.start_line
-                else None
-            )
             self.current_subproof.end_line = self.lines[-1] if self.lines else None
-            closing_end = (
-                self.current_subproof.end_line.line_number
-                if self.current_subproof.end_line
-                else None
-            )
             self.current_subproof = self.current_subproof.parent_subproof
-            next_current = (
-                self.current_subproof.start_line.line_number
-                if self.current_subproof and self.current_subproof.start_line
-                else None
-            )
-            print(
-                f"[Subproof] closed subproof start={closing_start}, end={closing_end}, "
-                f"next_current_start={next_current}"
-            )
 
     def delete_subproof(self, subproof):
         if not subproof:
             return
-        start_ln = subproof.start_line.line_number if subproof.start_line else None
-        print(f"[Subproof] delete_subproof start={start_ln}")
 
         subproof_lines = self.get_lines_in_subproof(subproof)
         if subproof.start_line:
@@ -326,10 +292,6 @@ class Proof:
             self.current_subproof = subproof.parent_subproof
 
         self.renumber_lines()
-        print(
-            f"[Subproof] delete_subproof completed start={start_ln}, "
-            f"deleted_lines={len(subproof_lines)}"
-        )
         return subproof_lines
 
     def _find_line_index(self, line_number):

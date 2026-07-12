@@ -1535,21 +1535,6 @@ class ProofValidator:
 
         actual_start1, actual_end1 = self._subproof_bounds(sp1)
         actual_start2, actual_end2 = self._subproof_bounds(sp2)
-        print(
-            "[BicondDbg] validate_biconditional_introduction:",
-            {
-                "conclusion_line": conclusion_line_number,
-                "conclusion_statement": inferred_line.statement,
-                "left": left,
-                "right": right,
-                "first_range": (start1, end1),
-                "first_actual": (actual_start1, actual_end1),
-                "second_range": (start2, end2),
-                "second_actual": (actual_start2, actual_end2),
-                "sp1_start_stmt": (sp1.start_line.statement if sp1 and sp1.start_line else None),
-                "sp2_start_stmt": (sp2.start_line.statement if sp2 and sp2.start_line else None),
-            },
-        )
         if actual_start1 != start1 or actual_end1 != end1:
             return (
                 False,
@@ -1572,15 +1557,6 @@ class ProofValidator:
             sp1, right, left, cutoff_line_number=conclusion_line_number
         ) and self._subproof_supports_implication(
             sp2, left, right, cutoff_line_number=conclusion_line_number
-        )
-        print(
-            "[BicondDbg] direction results:",
-            {
-                "forward": forward,
-                "backward": backward,
-                "forward_requires": ((left, right), (right, left)),
-                "backward_requires": ((right, left), (left, right)),
-            },
         )
         if not (forward or backward):
             return (
@@ -1906,95 +1882,35 @@ class ProofValidator:
         cutoff_line_number: int | None = None,
     ) -> bool:
         if not subproof or not subproof.start_line:
-            print(
-                "[BicondDbg] _subproof_supports_implication: missing subproof/start",
-                {"antecedent": antecedent, "consequent": consequent},
-            )
             return False
-        print(
-            "[BicondDbg] _subproof_supports_implication: begin",
-            {
-                "subproof_start_line": subproof.start_line.line_number,
-                "subproof_start_stmt": subproof.start_line.statement,
-                "antecedent": antecedent,
-                "consequent": consequent,
-                "cutoff": cutoff_line_number,
-            },
-        )
         if not self._statements_equivalent(subproof.start_line.statement, antecedent):
-            print(
-                "[BicondDbg] _subproof_supports_implication: antecedent mismatch",
-                {
-                    "start_stmt": subproof.start_line.statement,
-                    "antecedent": antecedent,
-                },
-            )
             return False
         if self._subproof_contains_statement(subproof, consequent):
-            print(
-                "[BicondDbg] _subproof_supports_implication: consequent found in subproof",
-                {"consequent": consequent},
-            )
             return True
 
         # Also accept patterns where the cited subproof is closed and the
         # implication consequent is written later at the parent scope.
         _, end_ln = self._subproof_bounds(subproof)
         if end_ln is None:
-            print("[BicondDbg] _subproof_supports_implication: no subproof end")
             return False
         all_lines = self.get_all_lines()
         for i, line in enumerate(all_lines):
             if line.line_number != end_ln:
                 continue
             expected_parent = subproof.parent_subproof
-            print(
-                "[BicondDbg] _subproof_supports_implication: scanning parent-scope lines",
-                {
-                    "end_line": end_ln,
-                    "expected_parent_start": (
-                        expected_parent.start_line.line_number
-                        if expected_parent and expected_parent.start_line
-                        else None
-                    ),
-                    "cutoff": cutoff_line_number,
-                },
-            )
             for j in range(i + 1, len(all_lines)):
                 candidate = all_lines[j]
                 if (
                     cutoff_line_number is not None
                     and candidate.line_number >= cutoff_line_number
                 ):
-                    print(
-                        "[BicondDbg] _subproof_supports_implication: hit cutoff",
-                        {"candidate_line": candidate.line_number},
-                    )
                     break
                 if not self._statements_equivalent(candidate.statement, consequent):
                     continue
                 actual_parent = self._innermost_subproof_housing_line(candidate)
-                print(
-                    "[BicondDbg] _subproof_supports_implication: consequent candidate",
-                    {
-                        "candidate_line": candidate.line_number,
-                        "candidate_stmt": candidate.statement,
-                        "actual_parent_start": (
-                            actual_parent.start_line.line_number
-                            if actual_parent and actual_parent.start_line
-                            else None
-                        ),
-                        "parent_match": actual_parent is expected_parent,
-                    },
-                )
                 if actual_parent is expected_parent:
                     return True
-            print("[BicondDbg] _subproof_supports_implication: no matching consequent at parent scope")
             return False
-        print(
-            "[BicondDbg] _subproof_supports_implication: end line not found in all_lines",
-            {"end_line": end_ln},
-        )
         return False
 
     def _validate_disjunction_elimination_core(
