@@ -9,28 +9,43 @@ import {
   normalizeDepths,
   toProofJson,
 } from "./model";
-import { PALETTE_SYMBOLS, RULE_NAMES, convertSymbols } from "./symbols";
+import { ProblemEntry, docFromProblem, encodeProblem, problemFromHash } from "./problem";
+import { PALETTE_SYMBOLS, RULE_NAMES, TARSKI_PREDICATES, convertSymbols } from "./symbols";
 import { BootState, CheckResult, FitchChecker, stageLabel } from "./worker-client";
 
 const AUTOSAVE_KEY = "fitch-proof-autosave";
 
 type Block = "premises" | "body";
+type PaletteTab = "symbols" | "rules" | "predicates";
 
-function loadAutosave(): ProofDoc {
+function loadStoredDoc(key: string): ProofDoc | null {
   try {
-    const raw = localStorage.getItem(AUTOSAVE_KEY);
+    const raw = localStorage.getItem(key);
     if (raw) return fromProofJson(JSON.parse(raw));
   } catch {
     /* corrupted autosave — start fresh */
   }
-  return emptyDoc();
+  return null;
+}
+
+/** Work on a problem link autosaves under its own key, so a student's
+ *  progress survives reloading the link. */
+function autosaveKeyFor(problem: ProblemEntry | null): string {
+  return problem ? `${AUTOSAVE_KEY}:${problem.key}` : AUTOSAVE_KEY;
 }
 
 export default function App() {
-  const [doc, setDoc] = useState<ProofDoc>(loadAutosave);
+  const [problem, setProblem] = useState<ProblemEntry | null>(problemFromHash);
+  const [doc, setDoc] = useState<ProofDoc>(() => {
+    const entry = problemFromHash();
+    if (entry) return loadStoredDoc(autosaveKeyFor(entry)) ?? docFromProblem(entry.problem);
+    return loadStoredDoc(AUTOSAVE_KEY) ?? emptyDoc();
+  });
   const [boot, setBoot] = useState<BootState>({ phase: "loading", stage: "loading-pyodide" });
   const [results, setResults] = useState<CheckResult | null>(null);
   const [checking, setChecking] = useState(false);
+  const [paletteTab, setPaletteTab] = useState<PaletteTab>("symbols");
+  const locked = problem?.problem.locked ?? false;
 
   const checkerRef = useRef<FitchChecker | null>(null);
   if (checkerRef.current === null) checkerRef.current = new FitchChecker(setBoot);
@@ -82,11 +97,11 @@ export default function App() {
   // Debounced auto-check + autosave after every edit.
   useEffect(() => {
     const timer = setTimeout(() => {
-      localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(toProofJson(doc)));
+      localStorage.setItem(autosaveKeyFor(problem), JSON.stringify(toProofJson(doc)));
       runCheck();
     }, 700);
     return () => clearTimeout(timer);
-  }, [doc, runCheck]);
+  }, [doc, problem, runCheck]);
 
   /* ---------- edits ---------- */
 
@@ -171,12 +186,12 @@ export default function App() {
       if (e.key === "Enter") {
         e.preventDefault();
         if (e.ctrlKey) runCheck();
-        else insertRowAfter(block, row);
+        else if (!(locked && block === "premises")) insertRowAfter(block, row);
       } else if (e.key === "Tab" && block === "body") {
         e.preventDefault();
         if (e.shiftKey) dedent(row);
         else indent(row);
-      } else if (e.key === "Backspace" && isRowEmpty(row)) {
+      } else if (e.key === "Backspace" && isRowEmpty(row) && !(locked && block === "premises")) {
         e.preventDefault();
         deleteRow(block, row);
       } else if (e.key === "ArrowUp") {
@@ -211,8 +226,27 @@ export default function App() {
 
   const newProof = () => {
     if (!window.confirm("Clear the current proof?")) return;
+    if (problem) {
+      window.history.replaceState(null, "", window.location.pathname);
+      setProblem(null);
+    }
     setResults(null);
     setDoc(emptyDoc());
+  };
+
+  const shareProblemLink = async () => {
+    const encoded = encodeProblem({
+      premises: docRef.current.premises.map((r) => r.statement),
+      goal: docRef.current.goal,
+      locked: true,
+    });
+    const url = `${window.location.origin}${window.location.pathname}#problem=${encoded}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      window.alert(`Problem link copied to clipboard:\n\n${url}`);
+    } catch {
+      window.prompt("Copy the problem link:", url);
+    }
   };
 
   const openFile = async (file: File) => {
@@ -236,15 +270,16 @@ export default function App() {
     URL.revokeObjectURL(a.href);
   };
 
-  const insertSymbol = (symbol: string) => {
+  const insertSymbol = (text: string, cursorBack = 0) => {
     const el = document.activeElement as HTMLInputElement | null;
     const key = el?.dataset?.key;
-    if (!el || !key) return;
+    if (!el || !key || el.readOnly) return;
     const start = el.selectionStart ?? el.value.length;
     const end = el.selectionEnd ?? start;
-    const value = el.value.slice(0, start) + symbol + el.value.slice(end);
-    pendingCursor.current = { key, pos: start + symbol.length };
-    setValueByKey(key, value, start + symbol.length);
+    const value = el.value.slice(0, start) + text + el.value.slice(end);
+    const pos = start + text.length - cursorBack;
+    pendingCursor.current = { key, pos };
+    setValueByKey(key, value, pos);
   };
 
   /* ---------- rendering ---------- */
@@ -289,6 +324,12 @@ export default function App() {
             }}
           />
           <button onClick={saveFile}>Save…</button>
+          <button
+            onClick={shareProblemLink}
+            title="Copy a link that opens the current premises and goal as a locked exercise"
+          >
+            Link…
+          </button>
           <button className="primary" onClick={runCheck} title="Ctrl+Enter">
             Check {checking ? "…" : ""}
           </button>
@@ -298,14 +339,53 @@ export default function App() {
           {boot.phase === "ready" && <span>Python {boot.pythonVersion} ready</span>}
           {boot.phase === "failed" && <span>Checker failed to load: {boot.error}</span>}
         </div>
+        {locked && (
+          <div className="lock-chip" title="Opened from a problem link">
+            🔒 exercise — premises and goal are locked
+          </div>
+        )}
       </header>
 
-      <div className="palette" onMouseDown={(e) => e.preventDefault()}>
-        {PALETTE_SYMBOLS.map(([sym, hint]) => (
-          <button key={sym} title={hint} onClick={() => insertSymbol(sym)}>
-            {sym}
-          </button>
-        ))}
+      <div className="palette-bar" onMouseDown={(e) => e.preventDefault()}>
+        <div className="palette-tabs">
+          {(["symbols", "rules", "predicates"] as const).map((tab) => (
+            <button
+              key={tab}
+              className={paletteTab === tab ? "active" : ""}
+              onClick={() => setPaletteTab(tab)}
+            >
+              {tab}
+            </button>
+          ))}
+        </div>
+        <div className="palette">
+          {paletteTab === "symbols" &&
+            PALETTE_SYMBOLS.map(([sym, hint]) => (
+              <button key={sym} title={hint} onClick={() => insertSymbol(sym)}>
+                {sym}
+              </button>
+            ))}
+          {paletteTab === "rules" &&
+            RULE_NAMES.map((rule) => (
+              <button
+                key={rule}
+                title="Inserts into the focused justification field"
+                onClick={() => insertSymbol(rule)}
+              >
+                {rule}
+              </button>
+            ))}
+          {paletteTab === "predicates" &&
+            TARSKI_PREDICATES.map(([name, arity]) => (
+              <button
+                key={name}
+                title={`${name} takes ${arity} argument${arity > 1 ? "s" : ""}`}
+                onClick={() => insertSymbol(`${name}(${",".repeat(arity - 1)})`, arity)}
+              >
+                {name}
+              </button>
+            ))}
+        </div>
       </div>
 
       <main className="proof">
@@ -321,6 +401,7 @@ export default function App() {
                 value={row.statement}
                 placeholder="premise"
                 spellCheck={false}
+                readOnly={locked}
                 onChange={onInput(`stmt-${row.id}`)}
                 onKeyDown={onStatementKeyDown("premises", row)}
               />
@@ -397,6 +478,7 @@ export default function App() {
             value={doc.goal}
             placeholder="goal sentence"
             spellCheck={false}
+            readOnly={locked}
             onChange={onInput("goal")}
             onKeyDown={onGoalKeyDown}
           />

@@ -66,8 +66,18 @@ export const PALETTE_SYMBOLS: ReadonlyArray<readonly [string, string]> = [
   ["=", "equals"],
 ];
 
-/** Inference rules, for the justification autocomplete. */
+/** Inference rules, for the justification autocomplete and rules palette. */
 export const RULE_NAMES: ReadonlyArray<string> = [
   "∧I", "∧E", "∨I", "∨E", "¬I", "¬E", "→I", "→E", "↔I", "↔E",
   "⊥I", "⊥E", "∀I", "∀E", "∃I", "∃E", "=I", "=E", "R",
+];
+
+/** Tarski's World predicates (name, arity), from fitch_core's evaluator. */
+export const TARSKI_PREDICATES: ReadonlyArray<readonly [string, number]> = [
+  ["Cube", 1], ["Tet", 1], ["Dodec", 1],
+  ["Small", 1], ["Medium", 1], ["Large", 1],
+  ["Smaller", 2], ["Larger", 2], ["SameSize", 2],
+  ["SameCol", 2], ["SameRow", 2],
+  ["LeftOf", 2], ["RightOf", 2], ["FrontOf", 2], ["BackOf", 2],
+  ["Adjoins", 2], ["Between", 3],
 ];

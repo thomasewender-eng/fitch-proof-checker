@@ -30,7 +30,29 @@ header h1 { font-size: 1.35rem; margin: 0.5rem 0; }
 .boot-ready { background: #d4edda; }
 .boot-failed { background: #f8d7da; }
 
-.palette { margin: 0.5rem 0; display: flex; gap: 0.25rem; flex-wrap: wrap; }
+.lock-chip {
+  width: 100%;
+  font-size: 0.85rem;
+  padding: 0.3rem 0.6rem;
+  border-radius: 0.4rem;
+  background: #e7f0fe;
+  border: 1px solid #c3d7f7;
+}
+
+.palette-bar { margin: 0.5rem 0; }
+.palette-tabs { display: flex; gap: 0.25rem; margin-bottom: 0.3rem; }
+.palette-tabs button {
+  padding: 0.15rem 0.7rem;
+  font-size: 0.8rem;
+  border: 1px solid #c8cdd4;
+  border-radius: 1rem;
+  background: #fff;
+  color: #4a5361;
+  cursor: pointer;
+}
+.palette-tabs button.active { background: #2456a6; border-color: #2456a6; color: #fff; }
+
+.palette { display: flex; gap: 0.25rem; flex-wrap: wrap; }
 .palette button {
   min-width: 2.1rem;
   padding: 0.25rem 0.4rem;
