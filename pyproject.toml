@@ -6,7 +6,9 @@ build-backend = "setuptools.build_meta"
 name = "fitch-core"
 version = "0.82.0"
 description = "UI-free core of the Fitch Proof Checker: proof model, inference-rule validation (B&E dialect, boxed constants), parsing, and .proof JSON handling"
-requires-python = ">=3.9"
+# 3.10+: the code uses PEP 604 annotations (X | None) without the
+# __future__ import. Pyodide ships 3.11+, so the web target is unaffected.
+requires-python = ">=3.10"
 # Pure Python, no runtime dependencies — required so the wheel loads in Pyodide.
 dependencies = []
 
