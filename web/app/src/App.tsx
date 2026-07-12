@@ -3,6 +3,8 @@ import {
   ProofDoc,
   Row,
   bodyLineNumber,
+  citationsAfterDelete,
+  citationsAfterInsert,
   emptyDoc,
   fromProofJson,
   newRow,
@@ -136,18 +138,33 @@ export default function App() {
     pendingFocus.current = `stmt-${fresh.id}`;
     setDoc((d) => {
       const rows = [...d[block]];
-      rows.splice(rows.findIndex((r) => r.id === row.id) + 1, 0, fresh);
-      return { ...d, [block]: block === "body" ? normalizeDepths(rows) : rows };
+      const at = rows.findIndex((r) => r.id === row.id) + 1;
+      rows.splice(at, 0, fresh);
+      // Line number the new row takes; citations of later lines shift +1.
+      const insertedAt = block === "premises" ? at + 1 : d.premises.length + at + 1;
+      const body = citationsAfterInsert(block === "body" ? rows : d.body, insertedAt);
+      return {
+        premises: block === "premises" ? rows : d.premises,
+        body: normalizeDepths(body),
+        goal: d.goal,
+      };
     });
   };
 
   const deleteRow = (block: Block, row: Row) => {
     const nav = navKeys();
-    const idx = nav.indexOf(`stmt-${row.id}`);
-    pendingFocus.current = nav[Math.max(idx - 1, 0)] ?? null;
+    const navIdx = nav.indexOf(`stmt-${row.id}`);
+    pendingFocus.current = nav[Math.max(navIdx - 1, 0)] ?? null;
     setDoc((d) => {
+      const idx = d[block].findIndex((r) => r.id === row.id);
+      const deletedAt = block === "premises" ? idx + 1 : d.premises.length + idx + 1;
       const rows = d[block].filter((r) => r.id !== row.id);
-      return { ...d, [block]: block === "body" ? normalizeDepths(rows) : rows };
+      const body = citationsAfterDelete(block === "body" ? rows : d.body, deletedAt);
+      return {
+        premises: block === "premises" ? rows : d.premises,
+        body: normalizeDepths(body),
+        goal: d.goal,
+      };
     });
   };
 
