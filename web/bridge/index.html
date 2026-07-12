@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>fitch_core Pyodide bridge — Phase 1 test harness</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; }
+  #status { padding: .5rem .75rem; border-radius: .5rem; background: #fff3cd; }
+  #status.ready { background: #d4edda; }
+  #status.error { background: #f8d7da; }
+  progress { width: 100%; height: .5rem; }
+  textarea { width: 100%; height: 14rem; font-family: Consolas, monospace; font-size: .85rem; }
+  button { padding: .5rem 1.5rem; font-size: 1rem; }
+  table { border-collapse: collapse; margin-top: 1rem; }
+  td, th { border: 1px solid #dee2e6; padding: .3rem .6rem; text-align: left; }
+  .valid, .identical { background: #d4edda; }
+  .invalid, .mismatch { background: #f8d7da; }
+  .error { background: #fff3cd; }
+  pre.diff { background: #f8d7da; padding: .5rem; overflow-x: auto; font-size: .8rem; }
+</style>
+</head>
+<body>
+<h1>fitch_core Pyodide bridge — Phase 1 test harness</h1>
+<p>The unchanged Python checker running client-side. This page is a test
+harness, not the student UI (that is Phase 2).</p>
+<div id="status">Loading …</div>
+<progress id="boot-progress" max="4" value="0"></progress>
+
+<h2>Parity test: CPython vs. Pyodide</h2>
+<p>Replays every local <code>.proof</code> file through Pyodide and compares
+with the CPython results. Generate the inputs first:
+<code>python web/bridge/generate_parity_bundle.py</code></p>
+<p><button id="parity" disabled>Run parity test</button> <span id="parity-summary"></span></p>
+<div id="parity-results"></div>
+
+<h2>Manual check: .proof JSON (format_version 2)</h2>
+<textarea id="proof" spellcheck="false"></textarea>
+<p>
+  <button id="check" disabled>Check proof</button>
+  <input type="file" id="file" accept=".proof,.json">
+</p>
+<div id="results"></div>
+
+<script>
+const worker = new Worker("fitch-worker.js");
+const statusEl = document.getElementById("status");
+const bootProgressEl = document.getElementById("boot-progress");
+const checkBtn = document.getElementById("check");
+const parityBtn = document.getElementById("parity");
+const pending = new Map();
+let nextId = 1;
+
+const BOOT_STAGES = {
+  "loading-pyodide": [1, "Downloading Pyodide runtime …"],
+  "starting-python": [2, "Starting Python …"],
+  "loading-micropip": [3, "Loading package installer …"],
+  "installing-fitch-core": [4, "Installing the proof checker …"],
+};
+
+// Also used by automated tests: returns Promise<{lines, goal}>.
+window.checkProof = function (proofJson) {
+  return new Promise((resolve, reject) => {
+    const id = nextId++;
+    pending.set(id, { resolve, reject });
+    worker.postMessage({ id, proofJson });
+  });
+};
+
+window.workerReady = new Promise((resolve) => {
+  worker.addEventListener("message", (event) => {
+    const data = event.data;
+    if (data.type === "progress") {
+      const [step, label] = BOOT_STAGES[data.stage] || [0, data.stage];
+      statusEl.textContent = label;
+      bootProgressEl.value = step;
+      return;
+    }
+    if (data.type === "ready") {
+      statusEl.textContent = "Ready — Python " + data.pythonVersion.split(" ")[0] + " running in your browser.";
+      statusEl.className = "ready";
+      bootProgressEl.remove();
+      checkBtn.disabled = false;
+      parityBtn.disabled = false;
+      resolve(true);
+      return;
+    }
+    if (data.type === "boot-error") {
+      statusEl.textContent = "Failed to start: " + data.error;
+      statusEl.className = "error";
+      return;
+    }
+    const entry = pending.get(data.id);
+    if (!entry) return;
+    pending.delete(data.id);
+    if (data.ok) entry.resolve(data.result);
+    else entry.reject(new Error(data.error));
+  });
+});
+
+worker.addEventListener("error", (event) => {
+  statusEl.textContent = "Worker error: " + event.message;
+  statusEl.className = "error";
+});
+
+/* ---------- parity test ---------- */
+
+// Key-order-independent canonical form for deep comparison.
+function canonical(value) {
+  if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
+  if (value !== null && typeof value === "object") {
+    return "{" + Object.keys(value).sort().map(
+      (k) => JSON.stringify(k) + ":" + canonical(value[k])
+    ).join(",") + "}";
+  }
+  return JSON.stringify(value);
+}
+
+// Result is also stored on window.parityResult for automated tests.
+window.runParity = async function () {
+  const summaryEl = document.getElementById("parity-summary");
+  const resultsEl = document.getElementById("parity-results");
+  const resp = await fetch("parity_bundle.json", { cache: "no-store" });
+  if (!resp.ok) {
+    summaryEl.textContent = "parity_bundle.json not found — run generate_parity_bundle.py first.";
+    return null;
+  }
+  const bundle = await resp.json();
+  const names = Object.keys(bundle.proofs).sort();
+  const rows = [];
+  let mismatches = 0;
+  for (const name of names) {
+    const entry = bundle.proofs[name];
+    let verdict = "identical", detail = "";
+    try {
+      const result = await window.checkProof(JSON.stringify(entry.proof));
+      if (canonical(result) !== canonical(entry.expected)) {
+        verdict = "mismatch";
+        mismatches++;
+        detail = `<pre class="diff">CPython: ${canonical(entry.expected)}\nPyodide: ${canonical(result)}</pre>`;
+      }
+    } catch (err) {
+      verdict = "mismatch";
+      mismatches++;
+      detail = String(err);
+    }
+    rows.push(`<tr class="${verdict}"><td>${name}</td><td>${verdict}</td><td>${detail}</td></tr>`);
+    summaryEl.textContent = `${rows.length}/${names.length} checked …`;
+  }
+  const skipped = Object.keys(bundle.skipped || {});
+  window.parityResult = { total: names.length, mismatches, skipped };
+  summaryEl.textContent =
+    `${names.length - mismatches}/${names.length} identical` +
+    (mismatches ? ` — ${mismatches} MISMATCH(ES)` : " — parity OK") +
+    (skipped.length ? ` (${skipped.length} unreadable file(s) skipped by the generator)` : "");
+  resultsEl.innerHTML =
+    `<table><tr><th>file</th><th>verdict</th><th>detail</th></tr>${rows.join("")}</table>`;
+  return window.parityResult;
+};
+
+parityBtn.addEventListener("click", () => { parityBtn.disabled = true; window.runParity().finally(() => { parityBtn.disabled = false; }); });
+
+/* ---------- manual check ---------- */
+
+function render(result) {
+  const rows = Object.keys(result.lines).sort((a, b) => a - b).map((n) => {
+    const { state, message } = result.lines[n];
+    return `<tr class="${state}"><td>${n}</td><td>${state}</td><td>${message}</td></tr>`;
+  }).join("");
+  const goal = result.goal;
+  document.getElementById("results").innerHTML =
+    `<table><tr><th>line</th><th>state</th><th>message</th></tr>${rows}
+     <tr class="${goal.state}"><td><b>goal</b></td><td>${goal.state}</td><td>${goal.message}</td></tr></table>`;
+}
+
+checkBtn.addEventListener("click", async () => {
+  try {
+    render(await window.checkProof(document.getElementById("proof").value));
+  } catch (err) {
+    document.getElementById("results").innerHTML = `<p class="error">${err}</p>`;
+  }
+});
+
+document.getElementById("file").addEventListener("change", async (event) => {
+  const file = event.target.files[0];
+  if (file) document.getElementById("proof").value = await file.text();
+});
+
+document.getElementById("proof").value = JSON.stringify({
+  format_version: 2,
+  premises: [
+    { line_number: 1, statement: "P → Q", justification: "premise", line_type: "premise" },
+    { line_number: 2, statement: "P", justification: "premise", line_type: "premise" }
+  ],
+  lines: [
+    { line_number: 3, statement: "Q", justification: "→E1,2", line_type: "inferred", parent_subproof_start_line: null }
+  ],
+  goal: { statement: "Q" }
+}, null, 2);
+</script>
+</body>
+</html>

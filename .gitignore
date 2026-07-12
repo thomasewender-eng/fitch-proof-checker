@@ -18,3 +18,8 @@ proofs/*
 dist/
 build/
 *.egg-info/
+
+# Pyodide bridge build artifacts (wheel copy + generated parity inputs,
+# which embed the untracked .proof content)
+web/bridge/*.whl
+web/bridge/parity_bundle.json
