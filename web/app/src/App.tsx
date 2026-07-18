@@ -201,10 +201,12 @@ export default function App() {
         e.preventDefault();
         if (e.ctrlKey) runCheck();
         else if (!(locked && block === "premises")) insertRowAfter(block, row);
-      } else if (e.key === "Tab" && block === "body") {
+      } else if (e.key === "ArrowRight" && e.ctrlKey && block === "body") {
         e.preventDefault();
-        if (e.shiftKey) dedent(row);
-        else indent(row);
+        indent(row);
+      } else if (e.key === "ArrowLeft" && e.ctrlKey && block === "body") {
+        e.preventDefault();
+        dedent(row);
       } else if (
         // An empty sentence is enough to delete the line — a leftover
         // justification or fresh constant shouldn't keep it alive.
@@ -214,10 +216,10 @@ export default function App() {
       ) {
         e.preventDefault();
         deleteRow(block, row);
-      } else if (e.key === "ArrowUp") {
+      } else if (e.key === "ArrowUp" && !e.ctrlKey) {
         e.preventDefault();
         moveFocus(`stmt-${row.id}`, -1);
-      } else if (e.key === "ArrowDown") {
+      } else if (e.key === "ArrowDown" && !e.ctrlKey) {
         e.preventDefault();
         moveFocus(`stmt-${row.id}`, 1);
       }
@@ -229,6 +231,12 @@ export default function App() {
         e.preventDefault();
         if (e.ctrlKey) runCheck();
         else insertRowAfter(block, row);
+      } else if (e.key === "ArrowRight" && e.ctrlKey && block === "body") {
+        e.preventDefault();
+        indent(row);
+      } else if (e.key === "ArrowLeft" && e.ctrlKey && block === "body") {
+        e.preventDefault();
+        dedent(row);
       }
     };
 
@@ -371,6 +379,7 @@ export default function App() {
           {(["symbols", "rules", "predicates"] as const).map((tab) => (
             <button
               key={tab}
+              tabIndex={-1}
               className={paletteTab === tab ? "active" : ""}
               onClick={() => setPaletteTab(tab)}
             >
@@ -381,7 +390,7 @@ export default function App() {
         <div className="palette">
           {paletteTab === "symbols" &&
             PALETTE_SYMBOLS.map(([sym, hint]) => (
-              <button key={sym} title={hint} onClick={() => insertSymbol(sym)}>
+              <button key={sym} tabIndex={-1} title={hint} onClick={() => insertSymbol(sym)}>
                 {sym}
               </button>
             ))}
@@ -389,6 +398,7 @@ export default function App() {
             RULE_NAMES.map((rule) => (
               <button
                 key={rule}
+                tabIndex={-1}
                 title="Inserts into the focused justification field"
                 onClick={() => insertSymbol(rule)}
               >
@@ -399,6 +409,7 @@ export default function App() {
             TARSKI_PREDICATES.map(([name, arity]) => (
               <button
                 key={name}
+                tabIndex={-1}
                 title={`${name} takes ${arity} argument${arity > 1 ? "s" : ""}`}
                 onClick={() => insertSymbol(`${name}(${",".repeat(arity - 1)})`, arity)}
               >
@@ -478,6 +489,23 @@ export default function App() {
                 onKeyDown={onAuxKeyDown("body", row)}
               />
             )}
+            <span className="row-tools" onMouseDown={(e) => e.preventDefault()}>
+              <button
+                tabIndex={-1}
+                title="Out of the subproof (Ctrl+←)"
+                disabled={row.kind === "inferred" && row.depth === 0}
+                onClick={() => dedent(row)}
+              >
+                ⇤
+              </button>
+              <button
+                tabIndex={-1}
+                title="Into a subproof (Ctrl+→)"
+                onClick={() => indent(row)}
+              >
+                ⇥
+              </button>
+            </span>
             {renderStatus(i)}
           </div>
         ))}
@@ -512,9 +540,10 @@ export default function App() {
 
       <footer>
         <p>
-          Enter: new line · Tab / Shift+Tab: open / close subproof · Backspace on an empty
-          line: delete it · Ctrl+Enter: check · type <code>&amp; | ! -&gt; &lt;-&gt; @ € #</code>{" "}
-          for <code>∧ ∨ ¬ → ↔ ∀ ∃ ⊥</code>
+          Enter: new line · Tab / Shift+Tab: next / previous field · Ctrl+→ / Ctrl+←:
+          into / out of a subproof · ↑ / ↓: move between lines · Backspace on an empty
+          line: delete it · Ctrl+Enter: check · type{" "}
+          <code>&amp; | ! -&gt; &lt;-&gt; @ € #</code> for <code>∧ ∨ ¬ → ↔ ∀ ∃ ⊥</code>
         </p>
       </footer>
     </div>
