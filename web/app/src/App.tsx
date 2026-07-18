@@ -179,9 +179,6 @@ export default function App() {
     else if (row.depth > 0) updateRow("body", row.id, { depth: row.depth - 1 });
   };
 
-  const isRowEmpty = (row: Row) =>
-    row.statement === "" && row.justification === "" && row.freshConstant === "";
-
   /* ---------- keyboard ---------- */
 
   const navKeys = () => [
@@ -208,7 +205,13 @@ export default function App() {
         e.preventDefault();
         if (e.shiftKey) dedent(row);
         else indent(row);
-      } else if (e.key === "Backspace" && isRowEmpty(row) && !(locked && block === "premises")) {
+      } else if (
+        // An empty sentence is enough to delete the line — a leftover
+        // justification or fresh constant shouldn't keep it alive.
+        e.key === "Backspace" &&
+        row.statement === "" &&
+        !(locked && block === "premises")
+      ) {
         e.preventDefault();
         deleteRow(block, row);
       } else if (e.key === "ArrowUp") {
