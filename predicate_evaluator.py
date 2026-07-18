@@ -1,11 +1,12 @@
 # predicate_evaluator.py
 
 from typing import Union, List, Tuple
-from .predicate_registry import predicate_registry
+from predicate_registry import predicate_registry
 
 class PredicateEvaluator:
     def __init__(self, tarski_world):
         self.world = tarski_world
+        print(f"DEBUG: Predicate registry: {predicate_registry.get_predicates()}")  # DEBUG
 
     def evaluate(self, parsed_predicate: Union[Tuple[str, List[str]], List[Union[str, List]]]) -> bool:
         # If the top-level is a quantifier, use the distinct quantifier logic
@@ -45,8 +46,10 @@ class PredicateEvaluator:
         args = self._flatten_args(args)
         # Validate argument count
         expected_arity = predicate_registry.get_predicate_arity(predicate)
+        print(f"DEBUG: Predicate {predicate}, expected arity: {expected_arity}, args: {args}")  # DEBUG
         if len(args) != expected_arity:
             raise ValueError(f"Predicate {predicate} expects {expected_arity} arguments, got {len(args)}")
+        print(f"DEBUG: Evaluating predicate {predicate} with args {args}")  # DEBUG
         args = [arg.lower() for arg in args]
 
         if predicate in ('P', 'Q', 'R', 'A', 'B', 'C', 'D'):
@@ -132,9 +135,11 @@ class PredicateEvaluator:
         if isinstance(parsed_predicate, str):
             raise ValueError(f"Unexpected string in predicate evaluation: {parsed_predicate}")
         if isinstance(parsed_predicate, tuple):
+            print(f"DEBUG: _evaluate_with_distinct_quantifiers received tuple: {parsed_predicate}")  # DEBUG
             predicate, args = parsed_predicate
             return self._evaluate_simple_predicate(predicate, args)
         if isinstance(parsed_predicate, list):
+            print(f"DEBUG: _evaluate_with_distinct_quantifiers received list: {parsed_predicate}")  # DEBUG
             # If it's a quantifier or logical operator, handle as before
             if parsed_predicate and parsed_predicate[0] in ['∀', '∃', '!', '&', '∧', '|', '∨', '->', '→', '<->', '↔']:
                 if parsed_predicate[0] == '∀':
@@ -157,6 +162,7 @@ class PredicateEvaluator:
                     return self._evaluate_with_distinct_quantifiers(parsed_predicate[1]) == self._evaluate_with_distinct_quantifiers(parsed_predicate[2])
             # If it's a list and first element is a predicate name, treat as predicate tuple
             elif len(parsed_predicate) >= 1 and parsed_predicate[0] in predicate_registry.get_predicate_names():
+                print(f"DEBUG: Treating list as predicate tuple: {parsed_predicate[0]}, {parsed_predicate[1:]}")  # DEBUG
                 return self._evaluate_simple_predicate(parsed_predicate[0], parsed_predicate[1:])
             else:
                 raise ValueError(f"Invalid list structure in predicate evaluation: {parsed_predicate}")
@@ -166,32 +172,46 @@ class PredicateEvaluator:
         """
         Substitute a variable with a value in a formula
         """
+        print(f"DEBUG: _substitute_variable called with formula={formula}, variable={variable}, value={value}")  # DEBUG
         if isinstance(formula, str):
-            return value if formula == variable else formula
+            result = value if formula == variable else formula
+            print(f"DEBUG: String substitution result: {result}")  # DEBUG
+            return result
         if isinstance(formula, tuple):
             # Simple predicate: substitute in arguments
             predicate, args = formula
             # Recursively substitute in each argument
             new_args = [self._substitute_variable(arg, variable, value) for arg in args]
-            return (predicate, new_args)
+            result = (predicate, new_args)
+            print(f"DEBUG: Tuple substitution result: {result}")  # DEBUG
+            return result
         elif isinstance(formula, list):
             # Complex formula: recursively substitute
             if formula[0] in ['∀', '∃'] and len(formula) == 3:
                 if formula[1] == variable:
                     # Shadowed variable: do not substitute inside
-                    return [formula[0], formula[1], formula[2]]
-                return [formula[0], formula[1], self._substitute_variable(formula[2], variable, value)]
+                    result = [formula[0], formula[1], formula[2]]
+                else:
+                    result = [formula[0], formula[1], self._substitute_variable(formula[2], variable, value)]
+                print(f"DEBUG: Quantifier substitution result: {result}")  # DEBUG
+                return result
             elif formula[0] == '!' and len(formula) == 2:
                 # For '!', substitute in the operand (second element)
-                return [formula[0], self._substitute_variable(formula[1], variable, value)]
+                result = [formula[0], self._substitute_variable(formula[1], variable, value)]
+                print(f"DEBUG: Unary operator substitution result: {result}")  # DEBUG
+                return result
             elif formula[0] in ['&', '|', '->', '<->', '∧', '∨', '→', '↔']:
                 # Binary operators: substitute in both operands
-                return [
+                result = [
                     formula[0],
                     self._substitute_variable(formula[1], variable, value),
                     self._substitute_variable(formula[2], variable, value)
                 ]
-        return formula
+                print(f"DEBUG: Binary operator substitution result: {result}")  # DEBUG
+                return result
+        result = formula
+        print(f"DEBUG: _substitute_variable({formula}, {variable}, {value}) => {result}")  # DEBUG
+        return result
 
 if __name__ == "__main__":
     # This is a mock TarskiWorld class for testing purposes

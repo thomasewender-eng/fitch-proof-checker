@@ -2,7 +2,7 @@
 
 import re
 
-from fitch_core.text_processing import (
+from text_processing import (
     apply_pattern_replacement_with_cursor,
     apply_regex_replacement_with_cursor,
     text_processor,

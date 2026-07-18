@@ -6,7 +6,7 @@ layout and behavior code.
 """
 
 import config
-from fitch_core.validation_states import ERROR_STATE, INVALID_STATE, PENDING_STATE, VALID_STATE
+from validation_states import ERROR_STATE, INVALID_STATE, PENDING_STATE, VALID_STATE
 
 TRANSPARENT_STYLE = "background-color: transparent;"
 

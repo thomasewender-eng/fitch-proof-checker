@@ -1,8 +1,8 @@
 """Tests for proof_validation_service (goal check and line validation)."""
 
-from fitch_core.proof_model import Proof
-from fitch_core.proof_validation_service import ProofValidationService
-from fitch_core.validation_states import ERROR_STATE, VALID_STATE
+from proof_model import Proof
+from proof_validation_service import ProofValidationService
+from validation_states import ERROR_STATE, VALID_STATE
 
 
 def test_blank_subproof_start_does_not_block_goal():

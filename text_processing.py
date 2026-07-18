@@ -17,10 +17,8 @@ Version: 1.0
 """
 
 import re
-from typing import TYPE_CHECKING, Tuple, Optional, List, Pattern
-
-if TYPE_CHECKING:  # Qt is only needed for type hints; the module must stay importable without it (Pyodide)
-    from PyQt5.QtWidgets import QLineEdit
+from typing import Tuple, Optional, List, Pattern
+from PyQt5.QtWidgets import QLineEdit
 
 
 def apply_pattern_replacement_with_cursor(
@@ -155,7 +153,7 @@ class TextProcessor:
         
         return result
     
-    def insert_text_at_cursor(self, field: "QLineEdit", text: str) -> None:
+    def insert_text_at_cursor(self, field: QLineEdit, text: str) -> None:
         """
         Insert text at the current cursor position in a QLineEdit
         
@@ -300,7 +298,7 @@ text_processor = TextProcessor()
 
 
 # Convenience functions for backward compatibility
-def convert_logical_symbols_generic(field: "QLineEdit") -> None:
+def convert_logical_symbols_generic(field: QLineEdit) -> None:
     """Convert logical symbols in a QLineEdit field"""
     text = field.text()
     cursor_pos = field.cursorPosition()
@@ -315,7 +313,7 @@ def convert_logical_symbols_generic(field: "QLineEdit") -> None:
         # Reconnect (this would need to be handled by the caller)
 
 
-def insert_text(text: str, field: "QLineEdit") -> None:
+def insert_text(text: str, field: QLineEdit) -> None:
     """Insert text at cursor position in a field"""
     text_processor.insert_text_at_cursor(field, text)
 

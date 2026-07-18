@@ -1,5 +1,0 @@
-node_modules/
-dist/
-# synced from web/bridge and the built wheel by scripts/sync-assets.mjs
-public/fitch-worker.js
-public/*.whl

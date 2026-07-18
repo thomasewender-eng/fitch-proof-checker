@@ -1,0 +1,101 @@
+{
+  "format_version": 2,
+  "premises": [
+    {
+      "line_number": 1,
+      "statement": "∀x ∀y∀z Between(x,y,z)",
+      "justification": "premise",
+      "line_type": "premise"
+    }
+  ],
+  "lines": [
+    {
+      "line_number": 2,
+      "statement": "",
+      "justification": "",
+      "line_type": "subproof_start",
+      "parent_subproof_start_line": null,
+      "fresh_constant": "a",
+      "subproof": {
+        "depth": 0,
+        "parent_subproof": null
+      }
+    },
+    {
+      "line_number": 3,
+      "statement": "∀y∀z Between(a,y,z)",
+      "justification": "∀E1",
+      "line_type": "inferred",
+      "parent_subproof_start_line": 2
+    },
+    {
+      "line_number": 4,
+      "statement": "",
+      "justification": "",
+      "line_type": "subproof_start",
+      "parent_subproof_start_line": 2,
+      "fresh_constant": "b",
+      "subproof": {
+        "depth": 1,
+        "parent_subproof": 2
+      }
+    },
+    {
+      "line_number": 5,
+      "statement": "∀z Between(a,b,z)",
+      "justification": "∀E3",
+      "line_type": "inferred",
+      "parent_subproof_start_line": 4
+    },
+    {
+      "line_number": 6,
+      "statement": "",
+      "justification": "",
+      "line_type": "subproof_start",
+      "parent_subproof_start_line": 4,
+      "fresh_constant": "c",
+      "subproof": {
+        "depth": 2,
+        "parent_subproof": 4
+      }
+    },
+    {
+      "line_number": 7,
+      "statement": "Between(a,b,c)",
+      "justification": "∀E5",
+      "line_type": "inferred",
+      "parent_subproof_start_line": 6
+    },
+    {
+      "line_number": 8,
+      "statement": "∀x Between(a,b,x)",
+      "justification": "∀I6-7",
+      "line_type": "inferred",
+      "parent_subproof_start_line": 4
+    },
+    {
+      "line_number": 9,
+      "statement": "∀y ∀x Between(a,y,x)",
+      "justification": "∀I4-8",
+      "line_type": "inferred",
+      "parent_subproof_start_line": 2
+    },
+    {
+      "line_number": 10,
+      "statement": "∀z ∀y∀x Between(z,y,x)",
+      "justification": "∀I2-9",
+      "line_type": "inferred",
+      "parent_subproof_start_line": null
+    },
+    {
+      "line_number": 11,
+      "statement": "∀z ∀y∀x Between(z,y,x)",
+      "justification": "R10",
+      "line_type": "inferred",
+      "parent_subproof_start_line": null
+    }
+  ],
+  "goal": {
+    "statement": "∀z ∀y∀x Between(z,y,x)"
+  }
+}

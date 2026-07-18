@@ -3,8 +3,8 @@
 import re
 from typing import List, Union, Tuple
 
-from .fol_dialect import validate_predicate_argument, validate_quantifier_variable
-from .predicate_registry import predicate_registry
+from fol_dialect import validate_predicate_argument, validate_quantifier_variable
+from predicate_registry import predicate_registry
 
 class PredicateParser:
     def __init__(self):
@@ -176,13 +176,9 @@ class PredicateParser:
             for arg in args:
                 validate_predicate_argument(arg)
             rest = tokens[closing_paren_index+1:]
-            # Scheme letters (P, Q, R, ...) are schematic: they may be used with
-            # any arity across abstract proofs (P, P(x), P(x,y), ...), so their
-            # registry arity is not enforced. Tarski predicates keep a fixed arity.
-            if predicate not in self.sentence_letters:
-                expected_args = self.predicates[predicate]
-                if len(args) != expected_args:
-                    raise ValueError(f"Predicate {predicate} expects {expected_args} arguments, got {len(args)}")
+            expected_args = self.predicates[predicate]
+            if len(args) != expected_args:
+                raise ValueError(f"Predicate {predicate} expects {expected_args} arguments, got {len(args)}")
             if not rest:
                 return (predicate, args)
             if rest[0] in operator_precedence and operator_precedence[rest[0]] >= precedence:

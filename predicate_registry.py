@@ -25,9 +25,8 @@ class PredicateRegistry:
         }
         # Predicates allowed in formulas but intentionally hidden from the UI palette.
         self._hidden_predicates = {'P', 'Q', 'R', 'A', 'B', 'C', 'D', 'Boy', 'Girl', 'Likes'}
-        # Generic scheme letters with flexible arity: they may be used as bare
-        # 0-ary atoms (e.g. `Q`) or as predicates of any arity (`P(x)`, `P(x,y)`,
-        # ...), unlike the Tarski predicates above which have a fixed arity.
+        # Generic scheme letters that may also be used as 0-ary atoms (sentence
+        # letters), e.g. `Q` on its own, in addition to a predicate form `Q(a)`.
         self._sentence_letters = {'P', 'Q', 'R', 'A', 'B', 'C', 'D'}
     
     def get_predicates(self):

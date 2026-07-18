@@ -19,7 +19,7 @@ Version: 1.0
 import json
 import os
 from typing import Dict, Any, Optional
-from .proof_model import Proof
+from proof_model import Proof
 
 
 class ProofFileManager:

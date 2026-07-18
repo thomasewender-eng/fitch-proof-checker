@@ -1,4 +1,4 @@
-from fitch_core.proof_model import Proof
+from proof_model import Proof
 
 def main():
     print("Simple Proof Structure Test")
