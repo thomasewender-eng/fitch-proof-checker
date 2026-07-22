@@ -1,0 +1,62 @@
+name: Deploy web app to GitHub Pages
+
+# Builds the fitch_core wheel + the Vite app and publishes web/app/dist to
+# GitHub Pages. Runs on every push to the online branch (the web version);
+# main holds the PyQt5 desktop app and is not deployed.
+on:
+  push:
+    branches: [online]
+  workflow_dispatch:
+
+# Permissions the deploy-pages action needs.
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deploy at a time; a newer push supersedes an in-flight one.
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build fitch_core wheel
+        run: |
+          python -m pip install --upgrade build
+          python -m build --wheel
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: web/app/package-lock.json
+      - name: Build web app
+        # prebuild (sync-assets.mjs) copies fitch-worker.js and the wheel
+        # from dist/ into web/app/public/ before vite build.
+        working-directory: web/app
+        run: |
+          npm ci
+          npm run build
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/app/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

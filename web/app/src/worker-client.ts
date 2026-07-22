@@ -41,7 +41,9 @@ export class FitchChecker {
   private nextId = 1;
 
   constructor(onBootState: (state: BootState) => void) {
-    this.worker = new Worker("/fitch-worker.js");
+    // BASE_URL ends with a slash ("/" in dev, "/fitch-proof-checker/" in
+    // the Pages build), so the worker resolves under the deployed subpath.
+    this.worker = new Worker(`${import.meta.env.BASE_URL}fitch-worker.js`);
     this.worker.addEventListener("message", (event: MessageEvent) => {
       const data = event.data;
       if (data.type === "progress") {
